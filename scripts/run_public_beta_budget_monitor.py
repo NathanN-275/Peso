@@ -13,11 +13,12 @@ import smtplib
 import ssl
 import sys
 from datetime import date, datetime, timezone
+from decimal import DecimalException
 from email.headerregistry import Address
 from email.message import EmailMessage
 from typing import Callable, Sequence
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 from public_beta_budget_policy import ChargeSample, evaluate
@@ -58,11 +59,17 @@ def parse_provider(provider: str, raw: str) -> ChargeSample:
     return ChargeSample(provider, month, checked, data["actual_usd"], data["projected_usd"])
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class SupabaseBudgetRpc:
     def __init__(self, service_key: str):
         if not service_key:
             raise ValueError("The PesoDatabase service credential is missing.")
         self.service_key = service_key
+        self.opener = build_opener(NoRedirect())
 
     def __call__(self, name: str, values: dict[str, object]) -> object:
         request = Request(
@@ -76,7 +83,7 @@ class SupabaseBudgetRpc:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=20) as response:
+            with self.opener.open(request, timeout=20) as response:
                 body = response.read(2048)
                 return json.loads(body) if body else None
         except (HTTPError, URLError, TimeoutError) as error:
@@ -138,7 +145,7 @@ def process(
     try:
         decision = evaluate([parse_provider(provider, entries.get(provider, ""))
                              for provider in SECRET_NAMES], now=now)
-    except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+    except (ValueError, TypeError, KeyError, RecursionError, DecimalException):
         rpc("disable_video_upload_admission", {})
         return "paused_missing_cost_data", ()
 
@@ -146,19 +153,26 @@ def process(
         rpc("disable_video_upload_admission", {})
     month_start = date.fromisoformat(f"{decision.month}-01").isoformat()
     delivered = []
+    delivery_failed = False
     for threshold in decision.reached_milestones:
         claim_id = str(uuid4())
         claim = {"p_month_start": month_start, "p_threshold_usd": threshold, "p_claim_id": claim_id}
-        if rpc("claim_budget_alert", claim) is not True:
+        claimed = rpc("claim_budget_alert", claim)
+        if claimed is False:
             continue
+        if claimed is not True:
+            raise RuntimeError("Budget alert claim returned an unexpected result.")
         try:
             send(threshold, decision.month, decision)
         except Exception:
             rpc("release_budget_alert", claim)
-            raise RuntimeError("Budget alert email delivery failed.") from None
+            delivery_failed = True
+            continue
         if rpc("complete_budget_alert", claim) is not True:
             raise RuntimeError("Budget alert delivery could not be acknowledged.")
         delivered.append(threshold)
+    if delivery_failed:
+        raise RuntimeError("Budget alert email delivery failed.")
     return ("paused_projected_budget" if decision.stop_new_uploads else "measured"), tuple(delivered)
 
 

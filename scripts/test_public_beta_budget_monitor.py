@@ -6,9 +6,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from unittest.mock import patch
+from urllib.request import Request
 from uuid import UUID
 
-from run_public_beta_budget_monitor import main, parse_provider, process
+from run_public_beta_budget_monitor import SupabaseBudgetRpc, main, parse_provider, process
 
 
 NOW = datetime(2026, 9, 23, 20, 0, tzinfo=timezone.utc)
@@ -113,13 +114,13 @@ class MonitorTests(unittest.TestCase):
     def test_exact_budget_stop_and_multiple_alerts_are_deduplicated(self):
         rpc = FakeRpc()
         sent = []
-        entries = {"render": entry("35.00", "50.00"),
+        entries = {"render": entry("50.00", "50.00"),
                    "supabase": entry(), "netlify": entry()}
         first = process(entries, rpc, lambda threshold, month, decision: sent.append(threshold), now=NOW)
         second = process(entries, rpc, lambda threshold, month, decision: sent.append(threshold), now=NOW)
-        self.assertEqual(first, ("paused_projected_budget", (15, 25, 35)))
+        self.assertEqual(first, ("paused_projected_budget", (15, 25, 35, 50)))
         self.assertEqual(second, ("paused_projected_budget", ()))
-        self.assertEqual(sent, [15, 25, 35])
+        self.assertEqual(sent, [15, 25, 35, 50])
         self.assertEqual(sum(name == "disable_video_upload_admission" for name, _ in rpc.calls), 2)
 
     def test_missing_stale_or_cross_cycle_figures_stop_intake_before_email(self):
@@ -147,6 +148,50 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(process(entries, rpc, lambda amount, *_: sent.append(amount), now=NOW),
                          ("measured", (15,)))
         self.assertEqual(sent, [15])
+
+    def test_failed_milestone_does_not_delay_other_crossed_milestones(self):
+        rpc = FakeRpc()
+        entries = {"render": entry("50.00", "50.00"),
+                   "supabase": entry(), "netlify": entry()}
+        sent = []
+
+        def send(threshold, *_):
+            if threshold == 15:
+                raise OSError("SMTP rejected one alert")
+            sent.append(threshold)
+
+        with self.assertRaisesRegex(RuntimeError, "email delivery failed"):
+            process(entries, rpc, send, now=NOW)
+        self.assertEqual(sent, [25, 35, 50])
+        self.assertEqual(rpc.calls[0][0], "disable_video_upload_admission")
+        self.assertEqual(process(entries, rpc, lambda threshold, *_: sent.append(threshold), now=NOW),
+                         ("paused_projected_budget", (15,)))
+        self.assertEqual(sent, [25, 35, 50, 15])
+
+    def test_unexpected_claim_response_is_a_failure(self):
+        entries = {"render": entry("15.00", "20.00"),
+                   "supabase": entry(), "netlify": entry()}
+        with self.assertRaisesRegex(RuntimeError, "claim"):
+            process(entries, lambda *_: None, lambda *_: self.fail("email sent"), now=NOW)
+
+    def test_invalid_billing_stops_intake_even_on_arithmetic_or_parsing_limits(self):
+        for raw in (entry("1e1000000", "1e1000000"), "[" * 2000 + "0" + "]" * 2000):
+            with self.subTest(kind="decimal" if raw.startswith("{") else "nested JSON"):
+                rpc = FakeRpc()
+                entries = {"render": raw, "supabase": entry(), "netlify": entry()}
+                self.assertEqual(process(entries, rpc, lambda *_: self.fail("email sent"), now=NOW),
+                                 ("paused_missing_cost_data", ()))
+                self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+
+    def test_budget_rpc_opener_rejects_redirects(self):
+        with patch("run_public_beta_budget_monitor.build_opener") as build_opener:
+            SupabaseBudgetRpc("fixture-key")
+        handlers = build_opener.call_args.args
+        self.assertEqual(len(handlers), 1)
+        request = Request("https://provider.example.invalid/rpc")
+        self.assertIsNone(handlers[0].redirect_request(
+            request, None, 302, "Found", {}, "https://other.example.invalid/rpc",
+        ))
 
     def test_entry_rejects_billing_cycle_total_as_calendar_month(self):
         value = json.loads(entry())

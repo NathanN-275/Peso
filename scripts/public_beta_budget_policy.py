@@ -66,6 +66,8 @@ def evaluate(samples: list[ChargeSample], *, now: datetime | None = None) -> Bud
         age = (now - sample.observed_at).total_seconds()
         if age < -30 or age > MAX_SAMPLE_AGE_SECONDS:
             raise ValueError("A provider observation is stale or in the future.")
+        if sample.observed_at.astimezone(timezone.utc).strftime("%Y-%m") != month:
+            raise ValueError("A provider observation must be in the current UTC calendar month.")
         actual_charge = _dollars(sample.actual_usd)
         projected_charge = _dollars(sample.projected_usd)
         if projected_charge < actual_charge:

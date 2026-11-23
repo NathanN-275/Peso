@@ -41,6 +41,16 @@ class BudgetPolicyTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 evaluate(invalid, now=NOW)
 
+    def test_observation_must_fall_within_the_declared_utc_month(self):
+        october = datetime(2026, 10, 1, 0, 1, tzinfo=timezone.utc)
+        previous = october - timedelta(minutes=5)
+        readings = [replace(item, month="2026-10", observed_at=previous) for item in samples()]
+        with self.assertRaisesRegex(ValueError, "observation.*UTC"):
+            evaluate(readings, now=october)
+        same_month = october.astimezone(timezone(timedelta(hours=-4)))
+        readings = [replace(item, observed_at=same_month) for item in readings]
+        self.assertEqual(evaluate(readings, now=october).month, "2026-10")
+
     def test_month_rollover_requires_new_calendar_entries_and_resets_alert_keys(self):
         october = datetime(2026, 10, 1, 0, 1, tzinfo=timezone.utc)
         readings = [replace(item, month="2026-10", observed_at=october) for item in samples()]
