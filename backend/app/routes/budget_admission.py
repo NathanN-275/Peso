@@ -42,6 +42,8 @@ def evaluate_budget_admission(
   age = (datetime.now(timezone.utc) - measurement.observed_at).total_seconds()
   if age < -30 or age > 300:
     raise HTTPException(status_code=422, detail="Intake measurements must be current (within five minutes).")
+  if measurement.projected_monthly_usd < measurement.actual_monthly_usd:
+    raise HTTPException(status_code=422, detail="Projected spending must include charges already incurred.")
   if settings.intake_stop_projected_monthly_usd is None:
     raise HTTPException(status_code=503, detail="The owner-reviewed intake spend threshold is not configured.")
   reasons = []

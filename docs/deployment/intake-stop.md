@@ -26,7 +26,9 @@ minutes old and cannot be more than 30 seconds in the future. Negative,
 non-finite, timezone-free and malformed measurements are rejected. Collect the
 projected **total** monthly spend from provider billing/forecast data, including
 compute, storage, transfer, email, monitoring, backups and applicable taxes.
-Do not infer a forecast from suspended-service month-to-date billing. If any
+The API rejects projections below incurred charges with HTTP 422. Handle that
+response as a measurement failure. Do not infer a forecast from
+suspended-service month-to-date billing. If any
 provider value is missing or stale, report monitoring failure rather than
 substituting zero. `storage_used_bytes` must be measured across the applicable
 storage inventory, using complete paginated results.

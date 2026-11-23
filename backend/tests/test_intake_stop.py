@@ -5,10 +5,11 @@ import os
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.routes.budget_admission import IntakeMeasurement, evaluate_budget_admission
+from app.routes.budget_admission import IntakeMeasurement, evaluate_budget_admission, router
 from app.services.config import Settings, get_settings
 
 
@@ -39,9 +40,29 @@ class IntakeStopTest(TestCase):
                              ('35', [15, 25, 35]), ('49.99', [15, 25, 35]),
                              ('50', [15, 25, 35, 50]), ('70', [15, 25, 35, 50])]:
       with self.subTest(actual=amount):
-        result = evaluate_budget_admission(self.sample(actual_monthly_usd=amount), 'test-token')
+        self.client.reset_mock()
+        actual = Decimal(amount)
+        sample = self.sample(actual_monthly_usd=actual, projected_monthly_usd=actual)
+        result = evaluate_budget_admission(sample, 'test-token')
         self.assertEqual(result['actual_spend_milestones_usd'], expected)
-        self.assertFalse(result['stop_triggered'])
+        self.assertEqual(result['stop_triggered'], actual >= Decimal('50'))
+        if result['stop_triggered']:
+          self.client.rpc.assert_called_once_with('disable_video_upload_admission', {})
+        else:
+          self.client.rpc.assert_not_called()
+
+  def test_projection_below_actual_is_rejected_without_changing_admission(self):
+    sample = self.sample(actual_monthly_usd='50.00', projected_monthly_usd='49.99')
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+      payload = sample.model_dump(mode='json')
+      unauthorized = client.post('/internal/budget-admission/evaluate', json=payload)
+      response = client.post('/internal/budget-admission/evaluate', json=payload,
+                             headers={'X-Budget-Token': 'test-token'})
+    self.assertEqual(unauthorized.status_code, 401)
+    self.assertEqual(response.status_code, 422)
+    self.assertIn('incurred', response.json()['detail'])
     self.client.rpc.assert_not_called()
 
   def test_equality_at_spend_or_storage_threshold_stops_intake(self):
