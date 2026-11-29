@@ -54,13 +54,9 @@ Completion requires current, candidate-matched evidence for all 14 release gates
 4. Keep credentials and backup contents outside Git. Store sanitized receipts and hashes in the repository; never commit tokens, raw media, or private backup contents.
 5. Use the managed release worktree for integration and isolated worktrees for engineer changes. Inspect status before editing and preserve pre-existing work in the original checkout.
 
-## Current gate tracker — November 18, 2026
+## Current gate tracker — November 28, 2026
 
-The release branch starts from GitHub `main` at
-`1f6cf65e29c43de89abdad32bd447bb132821748`. Final candidate selection is open.
-The [November 16 readiness refresh](public-beta-readiness-20261116.md)
-records prior CI evidence and its scope. This table is the live 14-gate
-tracker. Earlier dated entries document historical checkpoints.
+The current code checkpoint is `a4effcc7cefd0ba5f7cca8110a316feb297f9ffe`, from refreshed GitHub `origin/main`. The clean managed `codex/public-beta-release` branch was established at that SHA. Candidate-bound engineering evidence and fresh provider readbacks are recorded in the [November 28 checkpoint](public-beta-release-checkpoint-20261128.md). This table supersedes earlier status summaries; the November 18 operational notes below remain historical context. This checkpoint does not authorize provider mutations, production release, or public exposure.
 
 Nathan confirmed staging signup. The November 17 owner-only window separately
 verified staged artifact identity, HTTPS, API readiness, CORS for
@@ -139,24 +135,24 @@ the write and deleting its exact backing generation unverified for our managed
 project. The October 28 request is on file, and a Supabase Support reply remains
 unverified. [Provider evidence](private-media-upload-reconciliation.md#tenant-s3-multipart-follow-up).
 
-| Gate | Status | Evidence / next requirement |
+| Gate | Status | Current evidence / next requirement |
 | --- | --- | --- |
-| 1. Freeze candidate | Open | Refreshed from GitHub main at the November 18 checkpoint. Reconcile subsequent fixes, record the final release source, and run the applicable source and hosted checks. |
-| 2. Security and offline runtime | Passed for November 18 base CI; final candidate open | [Security Checks run 44407249479](https://github.com/NathanN-275/Peso/actions/runs/44407249479) passed 22 jobs on `1f6cf65e`. The production-release-source job was the only skip among 23 total jobs on the main push. Bind fresh applicable evidence to the final source and production artifacts. |
-| 3. Credential history | Blocked | Provider-confirmed New Relic revocation and GitHub Support disposition resolve that key's history-removal subitem. [Disposition](gate-3-support-disposition-20261116.md). Verify retirement or rotation of remaining credentials and deployed consumers, resolve any remaining history action, and rerun secret scans on the final release source. |
-| 4. Staging authentication | Signup and hosted password reset verified; remaining browser and native checks open | On hosted `1f6cf65e`, Nathan confirmed recovery email delivery, password change, automatic return to sign-in, and sign-in with the new password. Supabase confirmed a password-authenticated session for the isolated fixture. The holding deploy and fixture closeout passed. Complete remaining hosted browser and native checks. [Dedicated staging preflight](dedicated-staging-preflight-20261116.md). |
-| 5. Hosted recovery | Passed for November 6 snapshot scope | Preserve the isolated restore, access and byte-recovery evidence and the November 9 migration rehearsal. The last recorded recovery target state was inactive. Revalidate the target and evidence before any new rehearsal. |
-| 6. Fresh recovery point | Read-only catalog baseline; cutover open | November 19 Supabase connector readback found no Auth users or sessions, video or Storage object rows, S3 multipart records, or pending analysis/export jobs. Three private buckets and six client Storage write policies remain. At cutover, verify the writer freeze, recheck the complete Storage inventory and bytes, and compare the original backup with a fresh protected off-machine download. [Web MVP production preflight](web-mvp-migrations.md#production-cutover-preflight). |
-| 7. Production migrations | Local preparation and live history matched; cutover open | November 19 live history matched the first 21 selected version/name pairs on `66e1ec36`. The 51-file selection leaves 30 pending. Obtain the verified freeze and backup, exact dry run and separate apply approval. [Web MVP production preflight](web-mvp-migrations.md#production-cutover-preflight). |
-| 8. US-IP signup | Open | The three latest scheduled geography runs skipped, most recently [44302384186](https://github.com/NathanN-275/Peso/actions/runs/44302384186). Verify live refresh, trusted proxy handling, fail-closed signup and normal authenticated uploads from abroad. [Scope decision](../adr/0021-scope-us-ip-signup-and-replace-render-pair.md). |
-| 9. Guardrails | Local stop and retry passed; hosted acceptance open | PostgreSQL 17 rejected a new reservation while an accepted upload verified, queued, retried and completed. Hosted acceptance still requires real upload and playback, collector scheduling, current spend and quotas, and verified email delivery. Private-media cleanup requires scoped hosted evidence. [Intake stop verification](intake-stop.md#verification-recorded). |
-| 10. Render cutover | Open | Fresh staging and production pairs follow ADR 0021. Current production service identities, matching credentials, image, readiness, cost and two-longest-clip evidence remain required. |
-| 11. Private Web App | Open | Combined production binding remains pending. Verify current private deployment/configuration, release build/budget, visual/accessibility and historical URL privacy. |
-| 12. End-to-end acceptance | Blocked on staging private media | Prove provider settlement and scoped owner cleanup in hosted-role rehearsal before approved staging media activation. Run the exact-candidate two-owner side-view squat flow through upload, analysis, playback, save, export and deletion. Cover recovery, owner isolation, expired sessions, supported mobile browsers and the longest allowed clips. Repeat required acceptance on the private production build. |
-| 13. Protected release | Open | November 18 GitHub readback showed production at `d92dfea5` with nine strict required contexts, including both historical Netlify preview checks. The rules remain in place. One main-to-production PR, all required checks on the release SHA and the complete release manifest remain required. |
-| 14. Public launch | Blocked | Complete mandatory gates, final cost and rollback review, and Nathan's action-time approval. After exposure, require public smoke tests, verified monitoring and alerts, baseline error/queue/spend readings, and a named owner for the first-beta-cycle review. |
+| 1. Freeze candidate | Passed for code checkpoint `a4effcc7`; final protected-release source remains open | Candidate CI and applicable local source checks passed. The PR-specific production-source and preview checks must bind to the final release SHA. |
+| 2. Security and offline runtime | Passed for code checkpoint `a4effcc7` | Candidate CI built/scanned the image and passed the isolated non-root offline runtime check; dependency audits and secret scan passed. Bind the final production artifact at Gates 10–11. |
+| 3. Credential history | Blocked | Candidate secret scan passed. Remaining credential retirement/rotation and deployed-consumer verification are not proven; the November 16 support disposition applies only to the retired New Relic key. |
+| 4. Staging authentication | Open | Staging database is healthy/current, but both staging Render services are suspended on `1f6cf65e`; current candidate browser/native acceptance is absent. The prior one-window staging deployment approval was consumed. |
+| 5. Hosted recovery | Passed for November 6 snapshot scope; target inactive | Preserve the prior isolated restore and byte-recovery evidence. The recovery project is now inactive; any new rehearsal needs fresh target validation and its own approval. |
+| 6. Fresh recovery point | Open | A new writer freeze, export, complete Storage inventory/byte verification, protected off-machine copy, and cutover recovery point remain required. |
+| 7. Production migrations | Open; production read access blocked | Production is healthy, but current migration enumeration failed PostgreSQL `28P01` authentication. Re-establish verified read access, review the exact dry run, then obtain separate approval before applying. No production migration was applied. |
+| 8. US-IP signup | Open | The latest scheduled geography refresh skipped. Hosted refresh, trusted-proxy and IPv4/IPv6 failure behavior, and signup tests remain unverified. |
+| 9. Guardrails and monitoring | Open | Local/CI stop and retry checks pass, but scheduled budget monitoring skipped. Hosted spend/quota collection, intake stop/drain, email delivery, and private-media cleanup acceptance remain open. |
+| 10. Render cutover | Open | Existing services are suspended; staging is on an older SHA and no fresh production pair exists. Current cost quote, approved creation, production credentials, readiness, and long-clip evidence remain required. |
+| 11. Private Web App | Blocked | The current private deploy is a “Beta coming soon” landing page with no release environment variables, app route, production domain, or completed combined binding. The production domain remains on the old private project. |
+| 12. End-to-end acceptance | Blocked on private-media and staging prerequisites | No current candidate two-owner flow through upload, analysis, playback, save, export, deletion, recovery, owner isolation, mobile, and expired sessions is recorded. |
+| 13. Protected release | Open | The production ruleset is active, but no main-to-production PR exists. The candidate production-source job was skipped on the main push and preview contexts have not run on a release PR. |
+| 14. Public launch | Blocked | Mandatory gates, final cost/rollback packet, and Nathan’s separate action-time public-exposure approval remain outstanding. Public smoke tests and first-cycle monitoring handoff must follow exposure. |
 
-Independent review of five retained CI archives for `1f6cf65e` matched the
+Historical November 18 baseline: independent review of five retained CI archives for `1f6cf65e` matched the
 GitHub digests. The root npm report had seven moderate findings and zero HIGH
 or CRITICAL findings. All three retained web audit runs and the Python audit
 had zero findings. The scanned Linux/amd64 image
