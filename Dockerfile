@@ -25,7 +25,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/home/peso \
     PORT=10000
 # Keep FFmpeg and its libraries in the signed package inventory used by scans.
-RUN apk add --no-cache python-3.11-base libstdc++ libgomp libglvnd glib libexpat1=2.10.0-r0 ffmpeg-9.0=9.0.2-r8 py3-pip-wheel=26.2.2-r2 \
+RUN apk add --no-cache python-3.11-base libstdc++ libgomp libglvnd glib libexpat1=2.10.0-r0 ffmpeg-9.1=9.1-r1 py3-pip-wheel=26.2.2-r2 \
     && rm -rf /usr/lib/python3.11/ensurepip /usr/share/python-wheels \
     && addgroup -g 10001 peso \
     && adduser -D -u 10001 -G peso -h /home/peso peso

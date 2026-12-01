@@ -36,10 +36,10 @@ def main():
     importlib.import_module('app.jobs.upload_reservation_cleanup')
   assert importlib.metadata.version('mediapipe') == '0.10.30'
   assert importlib.metadata.version('protobuf') == '6.33.5'
-  assert command('ffmpeg', '-version').startswith('ffmpeg version n9.0.2 ')
+  assert command('ffmpeg', '-version').startswith('ffmpeg version n9.1 ')
   assert command('apk', 'info', '--who-owns', '/usr/bin/ffmpeg', '/usr/bin/ffprobe').splitlines() == [
-    '/usr/bin/ffmpeg is owned by ffmpeg-9.0-9.0.2-r8',
-    '/usr/bin/ffprobe is owned by ffmpeg-9.0-9.0.2-r8',
+    '/usr/bin/ffmpeg is owned by ffmpeg-9.1-9.1-r1',
+    '/usr/bin/ffprobe is owned by ffmpeg-9.1-9.1-r1',
   ]
   for tool in ['pip', 'setuptools', 'wheel']:
     assert shutil.which(tool) is None, f'Unexpected runtime executable: {tool}'
