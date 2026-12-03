@@ -68,7 +68,7 @@
     "react-native-web": "~0.21.0",
     "react-native-webview": "13.16.1",
     "react-native-worklets": "0.10.1",
-    "react-router": "7.18.2"
+    "react-router": "7.18.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
@@ -89,11 +89,10 @@
     "metro": {
       "image-size": "2.0.4"
     },
-    "@expo/config": {
-      "glob": "14.0.3"
-    },
-    "@expo/config-plugins": {
-      "glob": "14.0.3"
-    }
+    "cross-spawn": "7.1.0",
+    "ws@^7": "7.5.14",
+    "ws@^8": "8.23.0",
+    "glob": "14.0.7",
+    "minimatch": "11.0.8"
   }
 }
