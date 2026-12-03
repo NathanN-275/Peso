@@ -1,5 +1,6 @@
 # Resolve this digest deliberately when updating Wolfi; CI also uses --pull.
 FROM cgr.dev/chainguard/wolfi-base@sha256:360896efb0753a5701c48f860e17130c205eae5a264797aa3e7ea126ee2923a7 AS base
+RUN apk add --no-cache openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0
 
 FROM base AS python-build
 RUN apk add --no-cache python-3.11 py3.11-pip

@@ -36,6 +36,8 @@ def main():
     importlib.import_module('app.jobs.upload_reservation_cleanup')
   assert importlib.metadata.version('mediapipe') == '0.10.30'
   assert importlib.metadata.version('protobuf') == '6.33.5'
+  packages = set(command('apk', 'info', '-v').splitlines())
+  assert {'openssl-4.0-libcrypto-4.0.4-r0', 'openssl-4.0-libssl-4.0.4-r0'} <= packages
   assert command('ffmpeg', '-version').startswith('ffmpeg version n9.1 ')
   assert command('apk', 'info', '--who-owns', '/usr/bin/ffmpeg', '/usr/bin/ffprobe').splitlines() == [
     '/usr/bin/ffmpeg is owned by ffmpeg-9.1-9.1-r1',
