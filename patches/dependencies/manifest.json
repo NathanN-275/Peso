@@ -572,16 +572,16 @@
           "patched": "257923e54135f38ba66cf9129c02765c448efa2272e710844b3923b879605e18"
         },
         "node_modules/ws/lib/websocket-server.js": {
-          "original": "3bd03b64aba897817d62ed2af0a53a3ac945af507d6599e3a31e1016ef1b76ad",
-          "patched": "3bd03b64aba897817d62ed2af0a53a3ac945af507d6599e3a31e1016ef1b76ad"
+          "original": "72095d9204d881262898c66b6bced9b88720c34cc86a99245d2de4b044c77e3c",
+          "patched": "72095d9204d881262898c66b6bced9b88720c34cc86a99245d2de4b044c77e3c"
         },
         "node_modules/ws/lib/websocket.js": {
-          "original": "10ecafae6de649f86d26c60425b35941eaf60d60df9437a2f0d8d6e3702544e7",
-          "patched": "10ecafae6de649f86d26c60425b35941eaf60d60df9437a2f0d8d6e3702544e7"
+          "original": "e3d8135de3816777b37da9af2f843de3f7de28279b517b43c018e8881a70ccb7",
+          "patched": "e3d8135de3816777b37da9af2f843de3f7de28279b517b43c018e8881a70ccb7"
         },
         "node_modules/ws/package.json": {
-          "original": "016343bb47f77f08486ed7e064d0ac2f368b48843e868a221ed8d03254003c82",
-          "patched": "016343bb47f77f08486ed7e064d0ac2f368b48843e868a221ed8d03254003c82"
+          "original": "084457264fc456ade27a84dcd62b057c02a0f7ea8f4f0f145c08137721d542e8",
+          "patched": "084457264fc456ade27a84dcd62b057c02a0f7ea8f4f0f145c08137721d542e8"
         },
         "package.json": {
           "original": "cdd533172c7b5167b03ea8b952c597e362484088f3f82e44c775f7c2aa95d166",

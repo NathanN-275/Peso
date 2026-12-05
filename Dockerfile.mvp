@@ -1,5 +1,6 @@
 # Resolve this digest deliberately when updating Wolfi; CI also uses --pull.
 FROM cgr.dev/chainguard/wolfi-base@sha256:360896efb0753a5701c48f860e17130c205eae5a264797aa3e7ea126ee2923a7 AS base
+RUN apk add --no-cache openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0
 
 FROM base AS python-build
 RUN apk add --no-cache python-3.11 py3.11-pip
@@ -26,7 +27,7 @@ ENV PESO_RUNTIME_PROFILE=web-mvp \
     HOME=/home/peso \
     PORT=10000
 # Keep FFmpeg and its libraries in the signed package inventory used by scans.
-RUN apk add --no-cache python-3.11-base libstdc++ libgomp libglvnd glib libexpat1=2.10.0-r0 ffmpeg-9.0=9.0.2-r8 py3-pip-wheel=26.2.2-r2 \
+RUN apk add --no-cache python-3.11-base libstdc++ libgomp libglvnd glib libexpat1=2.10.0-r0 ffmpeg-9.1=9.1-r1 py3-pip-wheel=26.2.2-r2 \
     && rm -rf /usr/lib/python3.11/ensurepip /usr/share/python-wheels \
     && addgroup -g 10001 peso \
     && adduser -D -u 10001 -G peso -h /home/peso peso

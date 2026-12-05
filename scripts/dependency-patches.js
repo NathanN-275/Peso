@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 
 const root = path.resolve(__dirname, '..');
 // Repository-reviewed trust anchor. Updating this requires reviewing the manifest.
-const MANIFEST_SHA256 = '21a3e08d71f28e0c1156ea5ba5ffed0f375fbb492d5a99da8f600f1e0a727262';
+const MANIFEST_SHA256 = 'c823948d53fba5591a8039ac7602889fb4c55104680d9a55b8a5e0f7fa794a1a';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function checkedPath(relative) {
