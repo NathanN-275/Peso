@@ -1,0 +1,557 @@
+name: Web Beta Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full reviewed commit SHA reachable from protected main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: peso-web-beta-release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate candidate and record artifacts
+    runs-on: ubuntu-latest
+    outputs:
+      staging_ready: ${{ steps.bindings.outputs.staging_ready }}
+      production_ready: ${{ steps.bindings.outputs.production_ready }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+
+      - name: Verify full SHA on protected main
+        env:
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$RELEASE_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags origin main
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE_SHA"
+          git merge-base --is-ancestor "$RELEASE_SOURCE_SHA" origin/main
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies and media tools
+        run: |
+          npm ci
+          npm --prefix web ci
+          python -m pip install --requirement backend/requirements.txt pip-audit
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+
+      - name: Verify dependency patch integrity
+        run: npm run deps:verify
+
+      - name: Run frontend, type, policy, and dependency checks
+        run: |
+          npm run typecheck
+          npm run test:policy
+          npm run audit:ci
+          node scripts/npm-audit-web-ci.js
+          npm run dashboard:typecheck
+          npm run dashboard:test
+          npm run dashboard:build
+
+      - name: Run backend, migration security, and dependency checks
+        working-directory: backend
+        env:
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: release-test-service-role
+          SUPABASE_JWT_SECRET: release-test-jwt-secret
+          CLEANUP_JOB_TOKEN: release-test-cleanup-token
+          BACKEND_ALLOW_UNAUTHENTICATED_DEV_CLEANUP: "false"
+          PESO_SKIP_AVATAR_NORMALIZER_TESTS: "true"
+        run: |
+          python ../scripts/fetch_pose_models.py
+          python -m unittest discover -s tests
+          python -m pip_audit --requirement requirements.txt
+
+      - name: Audit migration security policies
+        run: python scripts/supabase_security_audit.py
+
+      - name: Scan committed source for secrets
+        run: node scripts/scan-committed-source.js
+
+      - name: Run Gitleaks history scan
+        uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_VERSION: "8.30.1"
+
+      - name: Build and inspect Azure-free backend image
+        run: |
+          docker build --pull --file Dockerfile.mvp --tag peso-release-candidate:${{ inputs.release_sha }} .
+          ./scripts/verify_container_runtime.sh peso-release-candidate:${{ inputs.release_sha }}
+
+      - name: Block high and critical container vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.74.0
+          image-ref: peso-release-candidate:${{ inputs.release_sha }}
+          format: table
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+
+      - name: Record provider target readiness
+        id: bindings
+        run: |
+          staging_status="$(node -p "require('./config/staging-web-release-binding.json').status")"
+          production_status="$(node -p "require('./config/combined-web-release-binding.json').status")"
+          prerequisites="${{ vars.PESO_RELEASE_AUTOMATION_PHASE_ZERO_COMPLETE }}"
+          echo "staging_ready=$([[ "$staging_status" == private-config-verified && "$prerequisites" == true ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "production_ready=$([[ "$production_status" == private-candidate-verified && "$prerequisites" == true ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Provider target readiness"
+            echo "- Staging binding: `$staging_status`"
+            echo "- Production binding: `$production_status`"
+            echo "- Hosted deploy jobs run only when the corresponding binding is verified."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record release candidate
+        env:
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+          RELEASE_ANALYSIS_MODEL_VERSION: ${{ vars.PESO_ANALYSIS_MODEL_VERSION }}
+        run: |
+          mkdir -p release-evidence
+          test -n "$RELEASE_ANALYSIS_MODEL_VERSION"
+          docker image inspect "peso-release-candidate:${RELEASE_SOURCE_SHA}" --format '{{.Id}}' > "$RUNNER_TEMP/backend-image-id"
+          RELEASE_BACKEND_IMAGE_ID="$(cat "$RUNNER_TEMP/backend-image-id")" node scripts/release-candidate-record.js
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: peso-release-candidate-${{ inputs.release_sha }}
+          path: release-evidence/candidate.json
+          if-no-files-found: error
+          retention-days: 90
+
+  stage:
+    name: Deploy candidate to private staging
+    needs: validate
+    if: needs.validate.outputs.staging_ready == 'true'
+    runs-on: ubuntu-latest
+    environment: web-staging
+    outputs:
+      netlify_deploy_id: ${{ steps.netlify.outputs.deploy_id }}
+      api_deploy_id: ${{ steps.api.outputs.deploy_id }}
+      worker_deploy_id: ${{ steps.worker.outputs.deploy_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci && npm --prefix web ci
+
+      - uses: supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1 # v1.7.1
+        with:
+          version: ${{ vars.SUPABASE_CLI_VERSION }}
+
+      - name: Review staging migration history before application deployment
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          node scripts/release-database-url.js staging
+          mkdir -p release-evidence/staging-migrations
+          sha256sum supabase/migrations/*.sql > release-evidence/staging-migrations/migrations.sha256
+          NO_COLOR=1 supabase migration list --db-url "$SUPABASE_DB_URL" 2>&1 | tee release-evidence/staging-migrations/list.txt
+          NO_COLOR=1 supabase db push --db-url "$SUPABASE_DB_URL" --dry-run 2>&1 | tee release-evidence/staging-migrations/plan.txt
+          (cd release-evidence/staging-migrations && sha256sum migrations.sha256 list.txt plan.txt > SHA256SUMS)
+          if grep -Eiq 'would push [1-9][0-9]* migrations?|pending migrations?: [1-9][0-9]*|push the following migrations' release-evidence/staging-migrations/plan.txt; then
+            echo "Staging has pending migrations. Complete migration-specific review and staging application before this release workflow can deploy code."
+            exit 1
+          fi
+
+      - name: Build and budget staging web artifact
+        env:
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+          SITE_ID: ${{ vars.PESO_STAGING_NETLIFY_SITE_ID }}
+          CONTEXT: production
+          COMMIT_REF: ${{ inputs.release_sha }}
+          URL: ${{ vars.PESO_STAGING_WEB_ORIGIN }}
+          DEPLOY_PRIME_URL: ${{ vars.PESO_STAGING_WEB_ORIGIN }}
+          EXPO_NO_DOTENV: "1"
+          PESO_RELEASE_ENV: web-staging
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          EXPO_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.EXPO_PUBLIC_TURNSTILE_SITE_KEY }}
+          EXPO_PUBLIC_AUTH_CHALLENGE_URL: ${{ vars.PESO_STAGING_AUTH_CHALLENGE_URL }}
+          EXPO_PUBLIC_PRODUCTION_BACKEND_URL: ${{ vars.PESO_STAGING_API_URL }}
+          EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED: ${{ vars.PESO_STAGING_PRIVATE_MEDIA_ENABLED }}
+        run: |
+          test "$SITE_ID" = "$(node -p "require('./config/staging-web-release-binding.json').site_id")"
+          test "$URL" = "$(node -p "require('./config/staging-web-release-binding.json').site_origin")"
+          node scripts/release-env.js
+          npm run web:build:private-beta
+          npm run web:budget
+
+      - name: Capture current staging rollback targets
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ vars.PESO_STAGING_NETLIFY_SITE_ID }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-evidence/staging-rollback
+          node scripts/netlify-release-rollback.js > release-evidence/staging-rollback/netlify.json
+          RENDER_SERVICE_ID='${{ vars.PESO_STAGING_RENDER_API_SERVICE_ID }}' node scripts/render-release-deploy.js snapshot > release-evidence/staging-rollback/render-api.json
+          RENDER_SERVICE_ID='${{ vars.PESO_STAGING_RENDER_WORKER_SERVICE_ID }}' node scripts/render-release-deploy.js snapshot > release-evidence/staging-rollback/render-worker.json
+
+      - name: Deploy exact web artifact to private staging project
+        id: netlify
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_CLI_VERSION: ${{ vars.NETLIFY_CLI_VERSION }}
+          NETLIFY_SITE_ID: ${{ vars.PESO_STAGING_NETLIFY_SITE_ID }}
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$NETLIFY_CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          result="$(npx --yes "netlify-cli@$NETLIFY_CLI_VERSION" deploy --prod --dir=dist --site="$NETLIFY_SITE_ID" --message="Peso release $RELEASE_SOURCE_SHA" --json)"
+          deploy_id="$(node -e 'const x=JSON.parse(process.argv[1]); process.stdout.write(x.deploy_id || x.id || "")' "$result")"
+          test -n "$deploy_id"
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy and verify staging API at the candidate SHA
+        id: api
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.PESO_STAGING_RENDER_API_SERVICE_ID }}
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+          RENDER_API_URL: ${{ vars.PESO_STAGING_API_URL }}
+        run: |
+          test "$RENDER_SERVICE_ID" = "$(node -p "require('./config/staging-web-release-binding.json').api_service_id")"
+          deploy_id="$(node scripts/render-release-deploy.js deploy)"
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+          RENDER_DEPLOY_ID="$deploy_id" node scripts/render-release-deploy.js wait
+          curl --fail --silent --show-error --retry 12 --retry-delay 10 "$RENDER_API_URL/health/ready" >/dev/null
+
+      - name: Deploy and verify staging worker at the candidate SHA
+        id: worker
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.PESO_STAGING_RENDER_WORKER_SERVICE_ID }}
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+        run: |
+          test "$RENDER_SERVICE_ID" = "$(node -p "require('./config/staging-web-release-binding.json').worker_service_id")"
+          deploy_id="$(node scripts/render-release-deploy.js deploy)"
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+          RENDER_DEPLOY_ID="$deploy_id" node scripts/render-release-deploy.js wait
+
+      - name: Record staging deployment IDs
+        if: always()
+        run: |
+          mkdir -p release-evidence
+          jq -n \
+            --arg source_sha '${{ inputs.release_sha }}' \
+            --arg web_deploy_id '${{ steps.netlify.outputs.deploy_id }}' \
+            --arg api_deploy_id '${{ steps.api.outputs.deploy_id }}' \
+            --arg worker_deploy_id '${{ steps.worker.outputs.deploy_id }}' \
+            --slurpfile netlify_rollback release-evidence/staging-rollback/netlify.json \
+            --slurpfile api_rollback release-evidence/staging-rollback/render-api.json \
+            --slurpfile worker_rollback release-evidence/staging-rollback/render-worker.json \
+            '{source_sha:$source_sha,web_deploy_id:$web_deploy_id,api_deploy_id:$api_deploy_id,worker_deploy_id:$worker_deploy_id,rollback:{web:$netlify_rollback[0],api:$api_rollback[0],worker:$worker_rollback[0]}}' \
+            > release-evidence/staging-deploy.json
+
+      - name: Upload staging deployment evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: peso-staging-deploy-${{ inputs.release_sha }}
+          path: |
+            dist/peso-release.json
+            release-evidence/staging-migrations
+            release-evidence/staging-rollback
+            release-evidence/staging-deploy.json
+          if-no-files-found: error
+          retention-days: 90
+
+  accept:
+    name: Accept staging candidate
+    needs: [validate, stage]
+    if: needs.stage.result == 'success'
+    runs-on: ubuntu-latest
+    environment: staging-acceptance
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.release_sha }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci && npm --prefix web ci && npx playwright install --with-deps chromium
+
+      - name: Run authenticated staging acceptance flows
+        env:
+          PESO_E2E_ENV: staging
+          PESO_E2E_ALLOW_ADMIN_FIXTURES: "true"
+          PESO_E2E_SOURCE_SHA: ${{ inputs.release_sha }}
+          PESO_E2E_SITE_ID: ${{ vars.PESO_STAGING_NETLIFY_SITE_ID }}
+          PESO_E2E_WEB_BASE_URL: ${{ vars.PESO_STAGING_WEB_ORIGIN }}
+          PESO_E2E_API_URL: ${{ vars.PESO_STAGING_API_URL }}
+          PESO_E2E_SUPABASE_URL: ${{ vars.PESO_STAGING_SUPABASE_URL }}
+          PESO_E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PESO_E2E_SUPABASE_SERVICE_ROLE_KEY }}
+          PESO_E2E_SIGNUP_EMAIL: ${{ secrets.PESO_E2E_SIGNUP_EMAIL }}
+          PESO_E2E_SIGNUP_PASSWORD: ${{ secrets.PESO_E2E_SIGNUP_PASSWORD }}
+          PESO_E2E_STORAGE_STATE_BASE64: ${{ secrets.PESO_E2E_STORAGE_STATE_BASE64 }}
+          PESO_E2E_STORAGE_STATE: ${{ runner.temp }}/peso-e2e/storage-state.json
+          PESO_E2E_RECEIPT_DIR: ${{ runner.temp }}/peso-e2e/receipts
+        run: |
+          mkdir -m 700 -p "$RUNNER_TEMP/peso-e2e/receipts"
+          printf '%s' "$PESO_E2E_STORAGE_STATE_BASE64" | base64 --decode > "$PESO_E2E_STORAGE_STATE"
+          chmod 600 "$PESO_E2E_STORAGE_STATE"
+          xvfb-run --auto-servernum npm run test:web:e2e
+
+      - name: Record staging acceptance identity
+        run: |
+          {
+            echo "### Staging acceptance"
+            echo "- Source SHA: `${{ inputs.release_sha }}`"
+            echo "- Web deploy ID: `${{ needs.stage.outputs.netlify_deploy_id }}`"
+            echo "- API deploy ID: `${{ needs.stage.outputs.api_deploy_id }}`"
+            echo "- Worker deploy ID: `${{ needs.stage.outputs.worker_deploy_id }}`"
+            echo "- Result: authenticated staging browser suite passed."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    name: Promote accepted candidate to production
+    needs: [validate, stage, accept]
+    if: needs.accept.result == 'success' && needs.validate.outputs.production_ready == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      api_deploy_id: ${{ steps.api.outputs.deploy_id }}
+      worker_deploy_id: ${{ steps.worker.outputs.deploy_id }}
+      netlify_deploy_id: ${{ steps.netlify.outputs.deploy_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1 # v1.7.1
+        with:
+          version: ${{ vars.SUPABASE_CLI_VERSION }}
+
+      - run: npm ci && npm --prefix web ci
+
+      - name: Recheck exact source and production migration dry run
+        env:
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE_SHA"
+          git merge-base --is-ancestor "$RELEASE_SOURCE_SHA" origin/main
+          node scripts/release-database-url.js production
+          mkdir -p release-evidence/production-migrations
+          sha256sum supabase/migrations/*.sql > release-evidence/production-migrations/migrations.sha256
+          NO_COLOR=1 supabase migration list --db-url "$SUPABASE_DB_URL" 2>&1 | tee release-evidence/production-migrations/list.txt
+          NO_COLOR=1 supabase db push --db-url "$SUPABASE_DB_URL" --dry-run 2>&1 | tee release-evidence/production-migrations/plan.txt
+          (cd release-evidence/production-migrations && sha256sum migrations.sha256 list.txt plan.txt > SHA256SUMS)
+
+      - name: Capture current production rollback targets
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ vars.PESO_PRODUCTION_NETLIFY_SITE_ID }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-evidence/production-rollback
+          node scripts/netlify-release-rollback.js > release-evidence/production-rollback/netlify.json
+          RENDER_SERVICE_ID='${{ vars.PESO_PRODUCTION_RENDER_API_SERVICE_ID }}' node scripts/render-release-deploy.js snapshot > release-evidence/production-rollback/render-api.json
+          RENDER_SERVICE_ID='${{ vars.PESO_PRODUCTION_RENDER_WORKER_SERVICE_ID }}' node scripts/render-release-deploy.js snapshot > release-evidence/production-rollback/render-worker.json
+
+      - name: Build and budget production web artifact from accepted SHA
+        env:
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+          SITE_ID: ${{ vars.PESO_PRODUCTION_NETLIFY_SITE_ID }}
+          CONTEXT: production
+          COMMIT_REF: ${{ inputs.release_sha }}
+          URL: ${{ vars.PESO_PRODUCTION_WEB_ORIGIN }}
+          EXPO_NO_DOTENV: "1"
+          PESO_RELEASE_ENV: public-beta
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.PESO_PRODUCTION_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          EXPO_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.EXPO_PUBLIC_TURNSTILE_SITE_KEY }}
+          EXPO_PUBLIC_AUTH_CHALLENGE_URL: ${{ vars.PESO_PRODUCTION_AUTH_CHALLENGE_URL }}
+          EXPO_PUBLIC_PRODUCTION_BACKEND_URL: ${{ vars.PESO_PRODUCTION_API_URL }}
+        run: |
+          test "$SITE_ID" = "$(node -p "require('./config/combined-web-release-binding.json').site_id")"
+          node scripts/release-env.js
+          npm run web:build:private-beta
+          npm run web:budget
+
+      - name: Stop automatic promotion when the migration plan is non-empty
+        run: |
+          if grep -Eiq 'would push [1-9][0-9]* migrations?|pending migrations?: [1-9][0-9]*|push the following migrations' release-evidence/production-migrations/plan.txt; then
+            echo "Production has pending migrations. Apply only after the migration-specific recovery and expand-migration procedure has been reviewed and approved."
+            exit 1
+          fi
+
+      - name: Deploy production API at the accepted SHA
+        id: api
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+          RENDER_SERVICE_ID: ${{ vars.PESO_PRODUCTION_RENDER_API_SERVICE_ID }}
+        run: |
+          set -euo pipefail
+          test "$RENDER_SERVICE_ID" = "$(node -p "require('./config/combined-web-release-binding.json').api_service_id")"
+          deploy_id="$(node scripts/render-release-deploy.js deploy)"
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+          RENDER_DEPLOY_ID="$deploy_id" node scripts/render-release-deploy.js wait
+          curl --fail --silent --show-error --retry 12 --retry-delay 10 "${{ vars.PESO_PRODUCTION_API_URL }}/health/ready" >/dev/null
+
+      - name: Deploy production worker at the accepted SHA
+        id: worker
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+          RENDER_SERVICE_ID: ${{ vars.PESO_PRODUCTION_RENDER_WORKER_SERVICE_ID }}
+        run: |
+          test "$RENDER_SERVICE_ID" = "$(node -p "require('./config/combined-web-release-binding.json').worker_service_id")"
+          deploy_id="$(node scripts/render-release-deploy.js deploy)"
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+          RENDER_DEPLOY_ID="$deploy_id" node scripts/render-release-deploy.js wait
+
+      - name: Deploy validated web artifact to production
+        id: netlify
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_CLI_VERSION: ${{ vars.NETLIFY_CLI_VERSION }}
+          NETLIFY_SITE_ID: ${{ vars.PESO_PRODUCTION_NETLIFY_SITE_ID }}
+          RELEASE_SOURCE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$NETLIFY_CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          result="$(npx --yes "netlify-cli@$NETLIFY_CLI_VERSION" deploy --prod --dir=dist --site="$NETLIFY_SITE_ID" --message="Peso release $RELEASE_SOURCE_SHA" --json)"
+          deploy_id="$(node -e 'const x=JSON.parse(process.argv[1]); process.stdout.write(x.deploy_id || x.id || "")' "$result")"
+          test -n "$deploy_id"
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+
+      - name: Record production deployment IDs
+        if: always()
+        run: |
+          mkdir -p release-evidence
+          jq -n \
+            --arg source_sha '${{ inputs.release_sha }}' \
+            --arg web_deploy_id '${{ steps.netlify.outputs.deploy_id }}' \
+            --arg api_deploy_id '${{ steps.api.outputs.deploy_id }}' \
+            --arg worker_deploy_id '${{ steps.worker.outputs.deploy_id }}' \
+            --slurpfile netlify_rollback release-evidence/production-rollback/netlify.json \
+            --slurpfile api_rollback release-evidence/production-rollback/render-api.json \
+            --slurpfile worker_rollback release-evidence/production-rollback/render-worker.json \
+            '{source_sha:$source_sha,web_deploy_id:$web_deploy_id,api_deploy_id:$api_deploy_id,worker_deploy_id:$worker_deploy_id,rollback:{web:$netlify_rollback[0],api:$api_rollback[0],worker:$worker_rollback[0]}}' \
+            > release-evidence/production-deploy.json
+
+      - name: Upload production release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: peso-production-deploy-${{ inputs.release_sha }}
+          path: |
+            release-evidence/production-deploy.json
+            release-evidence/production-migrations
+            release-evidence/production-rollback
+          if-no-files-found: ignore
+          retention-days: 90
+
+  verify:
+    name: Verify and record production release
+    needs: [validate, stage, accept, promote]
+    if: needs.promote.result == 'success'
+    runs-on: ubuntu-latest
+    environment: production-verification
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.release_sha }}
+
+      - name: Verify production API readiness
+        env:
+          API_URL: ${{ vars.PESO_PRODUCTION_API_URL }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 12 --retry-delay 10 "$API_URL/health/ready" >/dev/null
+          {
+            echo "### Production verification"
+            echo "- Accepted source SHA: `$EXPECTED_SOURCE_SHA`"
+            echo "- API readiness: passed"
+            echo "- Web deploy ID: `${{ needs.promote.outputs.netlify_deploy_id }}`"
+            echo "- API deploy ID: `${{ needs.promote.outputs.api_deploy_id }}`"
+            echo "- Worker deploy ID: `${{ needs.promote.outputs.worker_deploy_id }}`"
+            echo "- Migration dry-run: no pending migrations"
+            echo "- Perform the protected authenticated upload-to-review smoke flow and record its result before closing the release."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v4
+        with:
+          name: peso-release-candidate-${{ inputs.release_sha }}
+          path: release-evidence/candidate
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v4
+        with:
+          name: peso-staging-deploy-${{ inputs.release_sha }}
+          path: release-evidence/staging
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v4
+        with:
+          name: peso-production-deploy-${{ inputs.release_sha }}
+          path: release-evidence/production
+
+      - name: Assemble immutable release record
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          test "$(jq -r .source_sha release-evidence/staging/staging-deploy.json)" = "$EXPECTED_SOURCE_SHA"
+          test "$(jq -r .source_sha release-evidence/production/production-deploy.json)" = "$EXPECTED_SOURCE_SHA"
+          jq -n \
+            --slurpfile candidate release-evidence/candidate/candidate.json \
+            --slurpfile staging release-evidence/staging/staging-deploy.json \
+            --slurpfile production release-evidence/production/production-deploy.json \
+            --arg verification "api-readiness-passed" \
+            --arg outstanding "authenticated-production-smoke,worker-heartbeat,queue-health,cleanup-confirmation" \
+            '{schema_version:1,candidate:$candidate[0],staging:$staging[0],production:$production[0],verification:$verification,manual_acceptance_outstanding:($outstanding|split(","))}' \
+            > release-evidence/release.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: peso-release-record-${{ inputs.release_sha }}
+          path: release-evidence
+          if-no-files-found: error
+          retention-days: 90
