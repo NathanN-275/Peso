@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect, useMemo, useRef, useState,
+  type ComponentProps, type ComponentType, type KeyboardEventHandler,
+} from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import {
   Image,
   Pressable,
@@ -23,14 +27,17 @@ import {
   useParams,
 } from 'react-router';
 import tokens from '../theme/tokens';
+import VideoThumbnail from '../components/VideoThumbnail';
 import { useAuth } from '../../context/AuthContext';
+import { getPrivateMediaEpoch, registerPrivateMediaRelease, releaseBrowserMedia } from '../../lib/privateMediaLifecycle';
+import { useVideoPlayback } from '../../lib/useVideoPlayback';
+import { issueBrowserPrivateDownload } from '../../lib/privateVideoPlayback';
 import { parseWebAuthRedirect } from '../../lib/auth-redirect';
 import {
   createSavedLiftExport,
   discardAnalyzedVideo,
   deleteSavedLifts,
   getSavedLiftExport,
-  getSavedVideoPlaybackUrl,
   getSavedVideos,
   triggerVideoAnalysis,
 } from '../../lib/backendApi';
@@ -44,13 +51,14 @@ import {
   toggleSavedLiftSelection,
   type SavedLiftView,
 } from '../../lib/savedLiftSelectionPolicy';
-import type { SavedLiftExportJob, SavedVideo, VideoAnalysisRep } from '../types/videoAnalysis';
+import type { AnalysisActivityItem, SavedLiftExportJob, SavedVideo, VideoAnalysisRep } from '../types/videoAnalysis';
 import {
   WebAnalysisActivityProvider,
   useWebAnalysisActivity,
 } from './web-analysis-activity';
 import {
   WebProcessingRoute,
+  WebQueuedRoute,
   WebRecordRoute,
   WebReviewRoute,
   WebSubmissionChoiceRoute,
@@ -58,6 +66,37 @@ import {
   WebVideoSetupRoute,
 } from './web-analysis-routes';
 import AuthChallenge from '../components/auth/AuthChallenge';
+import { AnalysisIdentity, AnalysisProgress } from './web-analysis-progress';
+import { analysisStageCopy } from '../../lib/analysisActivityPresentation';
+
+// React Native Web exposes onKeyDown beyond the native Pressable typings.
+type WebPressableProps = ComponentProps<typeof Pressable> & {
+  onKeyDown?: KeyboardEventHandler<HTMLElement>;
+};
+const WebPressable = Pressable as ComponentType<WebPressableProps>;
+
+const radioKeyOffsets: Record<string, number> = {
+  ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1,
+};
+
+const handleCheckedControlKeyDown: KeyboardEventHandler<HTMLElement> = (event) => {
+  if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === ' ') {
+    event.preventDefault();
+    if (!event.repeat) event.currentTarget.click();
+    return;
+  }
+  const offset = radioKeyOffsets[event.key];
+  if (typeof offset !== 'number' || event.currentTarget.getAttribute('role') !== 'radio') return;
+  const group = event.currentTarget.closest('[role="radiogroup"]');
+  const options = Array.from(group?.querySelectorAll<HTMLElement>('[role="radio"]:not([aria-disabled="true"])') ?? []);
+  const currentIndex = options.indexOf(event.currentTarget);
+  if (currentIndex < 0) return;
+  event.preventDefault();
+  const next = options[(currentIndex + offset + options.length) % options.length];
+  next.focus();
+  next.click();
+};
 
 const colors = {
   ...tokens.colors,
@@ -95,8 +134,6 @@ function currentWebAuthLinkError() {
   ).errorMessage;
 }
 
-const previewImageAsset = require('../../assets/demo/peso-pose-overlay.jpg') as number;
-const previewImage = previewImageAsset as ImageSourcePropType;
 const logoImage = require('../../assets/peso-logo.png') as ImageSourcePropType;
 const SAVED_LIFT_CACHE_TTL_MS = 60_000;
 
@@ -109,6 +146,8 @@ let savedLiftLibraryCache: {
 function invalidateSavedLiftLibraryCache() {
   savedLiftLibraryCache = null;
 }
+
+registerPrivateMediaRelease(invalidateSavedLiftLibraryCache);
 
 function getCachedSavedLifts(userId?: string): SavedVideo[] | null {
   const cache = savedLiftLibraryCache;
@@ -200,6 +239,7 @@ function ActionButton({
 }
 
 function Wordmark({ compact = false }: { compact?: boolean }) {
+  if (compact) return <View style={styles.wordmarkPlaceholder} accessibilityLabel="Peso logo placeholder" />;
   return (
     <View style={[styles.wordmark, compact && styles.wordmarkCompact]} accessibilityLabel="Peso">
       <Image
@@ -208,6 +248,25 @@ function Wordmark({ compact = false }: { compact?: boolean }) {
         style={(compact ? styles.wordmarkImageCompact : styles.wordmarkImage) as ImageStyle}
       />
     </View>
+  );
+}
+
+function GeoAttribution() {
+  return (
+    <footer style={{
+      padding: '10px 16px',
+      textAlign: 'center',
+      fontFamily: 'Inter, system-ui, sans-serif',
+      fontSize: 12,
+      lineHeight: '20px',
+      color: '#A7B3C7',
+      backgroundColor: '#07090D',
+    }}>
+      IP Geolocation by{' '}
+      <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer" aria-label="DB-IP (opens in a new tab)" style={{ color: '#8AB2FF', padding: 4 }}>DB-IP</a>
+      {' '}· US ranges adapted ·{' '}
+      <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" aria-label="CC BY 4.0 license (opens in a new tab)" style={{ color: '#8AB2FF', padding: 4 }}>CC BY 4.0</a>
+    </footer>
   );
 }
 
@@ -260,6 +319,7 @@ function AuthLayout({
           </Pressable>
         </View>
       </View>
+      <GeoAttribution />
     </ScrollView>
   );
 }
@@ -277,43 +337,46 @@ function Field({
   value?: string;
   onChangeText?: (value: string) => void;
 }) {
+  const [passwordVisible, setPasswordVisible] = useState(false);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        autoCapitalize="none"
-        placeholder={placeholder}
-        placeholderTextColor="#66738A"
-        secureTextEntry={secureTextEntry}
-        value={value}
-        onChangeText={onChangeText}
-        style={styles.input}
-      />
-    </View>
-  );
-}
-
-function CheckRow({ checked, label, onPress }: { checked: boolean; label: React.ReactNode; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked }}
-      onPress={onPress}
-      style={styles.checkRow}
-    >
-      <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
-        {checked && <Text style={styles.checkboxMark}>✓</Text>}
+      <View style={styles.fieldInputWrap}>
+        <TextInput
+          accessibilityLabel={label}
+          autoCapitalize="none"
+          placeholder={placeholder}
+          placeholderTextColor="#66738A"
+          secureTextEntry={secureTextEntry && !passwordVisible}
+          value={value}
+          onChangeText={onChangeText}
+          style={[styles.input, secureTextEntry && styles.passwordInput]}
+        />
+        {secureTextEntry ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={passwordVisible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+            onPress={() => setPasswordVisible((visible) => !visible)}
+            style={styles.passwordToggle}
+          >
+            <Ionicons
+              name={passwordVisible ? 'eye-off-outline' : 'eye-outline'}
+              size={22}
+              color={colors.textMuted}
+            />
+          </Pressable>
+        ) : null}
       </View>
-      <Text style={styles.checkLabel}>{label}</Text>
-    </Pressable>
+    </View>
   );
 }
 
 function LoginScreen() {
   const navigate = useNavigate();
+  const { state } = useLocation();
   const { session, signInWithEmail, configError } = useAuth();
-  const [email, setEmail] = useState('');
+  const resetEmail = typeof state?.passwordResetEmail === 'string' ? state.passwordResetEmail : null;
+  const [email, setEmail] = useState(resetEmail ?? '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(currentWebAuthLinkError);
   const [submitting, setSubmitting] = useState(false);
@@ -347,13 +410,16 @@ function LoginScreen() {
 
   return (
     <AuthLayout eyebrow="Welcome back" title="Sign in to Peso" description="Use the same account as the mobile app.">
+      {resetEmail !== null && (
+        <Text role="status" aria-live="polite" style={styles.formSuccess}>Password updated. Sign in with your new password.</Text>
+      )}
       <Field label="Email" placeholder="you@example.com" value={email} onChangeText={setEmail} />
       <Field label="Password" placeholder="Enter your password" secureTextEntry value={password} onChangeText={setPassword} />
       <View style={styles.turnstileFixture} accessibilityLabel="Turnstile verification">
         <Text style={styles.turnstileTitle}>Security check</Text>
         <AuthChallenge action="login" resetSignal={captchaReset} onTokenChange={setCaptchaToken} onError={setCaptchaError} />
       </View>
-      {(error || captchaError || configError) && <Text selectable style={styles.formError}>{error ?? captchaError ?? configError}</Text>}
+      {(error || captchaError || configError) && <Text role="alert" aria-live="assertive" selectable style={styles.formError}>{error ?? captchaError ?? configError}</Text>}
       <Pressable accessibilityRole="link" onPress={() => navigate('/reset')}>
         <Text style={styles.inlineLink}>Forgot password?</Text>
       </Pressable>
@@ -371,7 +437,6 @@ function LoginScreen() {
 function SignupScreen() {
   const navigate = useNavigate();
   const { signUpWithEmail, configError } = useAuth();
-  const [usResident, setUsResident] = useState(false);
   const [terms, setTerms] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -402,17 +467,35 @@ function SignupScreen() {
   };
 
   return (
-    <AuthLayout eyebrow="Limited beta" title="Create your account" description="The web beta is free and currently available to US residents.">
+    <AuthLayout eyebrow="Limited beta" title="Create your account" description="Signup for the free web beta requires a US IP address. IP location does not establish residency.">
       <Field label="Email" placeholder="you@example.com" value={email} onChangeText={setEmail} />
       <Field label="Password" placeholder="At least 8 characters" secureTextEntry value={password} onChangeText={setPassword} />
-      <CheckRow checked={usResident} onPress={() => setUsResident(!usResident)} label="I confirm that I reside in the United States." />
-      <CheckRow checked={terms} onPress={() => setTerms(!terms)} label="I agree to the beta Terms and acknowledge the Privacy Policy." />
+      <label style={{
+        display: 'flex', alignItems: 'flex-start', gap: 10, minHeight: 40, cursor: 'pointer',
+        color: colors.secondaryText, fontFamily: fonts.regular, fontSize: 12, lineHeight: '19px',
+      }}>
+        <input
+          type="checkbox"
+          checked={terms}
+          onChange={(event) => setTerms(event.currentTarget.checked)}
+          style={{ width: 20, height: 20, margin: 0, flexShrink: 0, accentColor: colors.brand, colorScheme: 'dark' }}
+        />
+        I agree to the beta Terms and acknowledge the Privacy Policy.
+      </label>
+      <View style={styles.formFooterRow}>
+        <a href="/terms" target="_blank" rel="noopener noreferrer" style={{ padding: 6 }}>
+          <Text style={styles.inlineLink}>Read beta Terms (opens in a new tab)</Text>
+        </a>
+        <a href="/privacy" target="_blank" rel="noopener noreferrer" style={{ padding: 6 }}>
+          <Text style={styles.inlineLink}>Read Privacy Policy (opens in a new tab)</Text>
+        </a>
+      </View>
       <View style={styles.turnstileFixture} accessibilityLabel="Turnstile verification">
         <Text style={styles.turnstileTitle}>Security check</Text>
         <AuthChallenge action="signup" resetSignal={captchaReset} onTokenChange={setCaptchaToken} onError={setCaptchaError} />
       </View>
-      {(error || captchaError || configError) && <Text selectable style={styles.formError}>{error ?? captchaError ?? configError}</Text>}
-      <ActionButton label={submitting ? 'Creating account…' : error ? 'Retry account creation' : 'Create account'} disabled={submitting || !email.trim() || password.length < 8 || !usResident || !terms || !captchaToken} onPress={() => void signUp()} />
+      {(error || captchaError || configError) && <Text role="alert" aria-live="assertive" selectable style={styles.formError}>{error ?? captchaError ?? configError}</Text>}
+      <ActionButton label={submitting ? 'Creating account…' : error ? 'Retry account creation' : 'Create account'} disabled={submitting || !email.trim() || password.length < 8 || !terms || !captchaToken} onPress={() => void signUp()} />
       <View style={styles.formFooterRow}>
         <Text style={styles.mutedText}>Already have an account?</Text>
         <Pressable accessibilityRole="link" onPress={() => navigate('/login')}>
@@ -436,13 +519,16 @@ function VerifyScreen() {
   );
 }
 
+type CompletedPasswordRecovery = { email: string; sessionKey: string | null };
+
 function ResetScreen() {
   const navigate = useNavigate();
-  const { resetPasswordForEmail, updatePassword, passwordRecoveryMode, configError } = useAuth();
+  const { resetPasswordForEmail, updatePassword, passwordRecoveryMode, signOut, user, mediaSessionKey, configError } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [completedRecovery, setCompletedRecovery] = useState<CompletedPasswordRecovery | null>(null);
   const [error, setError] = useState<string | null>(currentWebAuthLinkError);
   const [submitting, setSubmitting] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
@@ -469,6 +555,23 @@ function ResetScreen() {
     }
   };
 
+  const returnToSignIn = async (recovery: CompletedPasswordRecovery) => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      if (user && mediaSessionKey !== recovery.sessionKey) {
+        setError('Password updated. Sign out of the current account before signing in with your new password.');
+        return;
+      }
+      await signOut();
+      navigate('/login', { replace: true, state: { passwordResetEmail: recovery.email } });
+    } catch {
+      setError('Password updated. We couldn’t sign out. Try again to continue.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const completeRecovery = async () => {
     if (password.length < 8) {
       setError('Use a password with at least 8 characters.');
@@ -482,11 +585,13 @@ function ResetScreen() {
 
     setSubmitting(true);
     setError(null);
+    const recovery = { email: user?.email ?? '', sessionKey: mediaSessionKey };
     try {
       await updatePassword(password);
-      setMessage('Password updated. Your Peso Account is ready to use.');
+      setCompletedRecovery(recovery);
       setPassword('');
       setConfirmPassword('');
+      await returnToSignIn(recovery);
     } catch (recoveryError) {
       setError(recoveryError instanceof Error ? recoveryError.message : 'Unable to update your password.');
     } finally {
@@ -494,15 +599,22 @@ function ResetScreen() {
     }
   };
 
+  if (completedRecovery) {
+    return (
+      <AuthLayout eyebrow="Account recovery" title="Password updated" description="Sign in with your new password.">
+        {error && <Text role="alert" aria-live="assertive" style={styles.formError}>{error}</Text>}
+        <ActionButton label={submitting ? 'Signing out…' : 'Continue to sign in'} disabled={submitting} onPress={() => void returnToSignIn(completedRecovery)} />
+      </AuthLayout>
+    );
+  }
+
   if (passwordRecoveryMode) {
     return (
       <AuthLayout eyebrow="Account recovery" title="Choose a new password" description="Set a new password for your Peso Account.">
         <Field label="New password" placeholder="At least 8 characters" secureTextEntry value={password} onChangeText={setPassword} />
         <Field label="Confirm password" placeholder="Enter the same password again" secureTextEntry value={confirmPassword} onChangeText={setConfirmPassword} />
-        {(error || configError) && <Text selectable style={styles.formError}>{error ?? configError}</Text>}
-        {message && <Text selectable style={styles.formSuccess}>{message}</Text>}
+        {(error || configError) && <Text role="alert" aria-live="assertive" selectable style={styles.formError}>{error ?? configError}</Text>}
         <ActionButton label={submitting ? 'Updating password…' : 'Update password'} disabled={submitting || !password || !confirmPassword} onPress={() => void completeRecovery()} />
-        {message && <ActionButton label="Continue to Peso" variant="quiet" onPress={() => navigate('/')} />}
       </AuthLayout>
     );
   }
@@ -514,8 +626,8 @@ function ResetScreen() {
         <Text style={styles.turnstileTitle}>Security check</Text>
         <AuthChallenge action="reset_password" resetSignal={captchaReset} onTokenChange={setCaptchaToken} onError={setCaptchaError} />
       </View>
-      {(error || captchaError || configError) && <Text selectable style={styles.formError}>{error ?? captchaError ?? configError}</Text>}
-      {message && <Text selectable style={styles.formSuccess}>{message}</Text>}
+      {(error || captchaError || configError) && <Text role="alert" aria-live="assertive" selectable style={styles.formError}>{error ?? captchaError ?? configError}</Text>}
+      <Text role="status" aria-live="polite" selectable style={message ? styles.formSuccess : styles.emptyFormStatus}>{message}</Text>
       <ActionButton label={submitting ? 'Sending reset link…' : error ? 'Retry reset link' : 'Send reset link'} disabled={submitting || !email.trim() || !captchaToken} onPress={() => void reset()} />
       <ActionButton label="Back to sign in" variant="quiet" onPress={() => navigate('/login')} />
     </AuthLayout>
@@ -523,11 +635,11 @@ function ResetScreen() {
 }
 
 const desktopNavItems = [
-  { path: '/', label: 'Home', short: 'H' },
-  { path: '/setup', label: 'Analyze', short: 'A' },
-  { path: '/saved-lifts', label: 'Saved Lifts', short: 'S' },
-  { path: '/profile', label: 'Profile', short: 'P' },
-];
+  { path: '/', label: 'Home', icon: 'home-outline' },
+  { path: '/setup', label: 'Analyze', icon: 'barbell-outline' },
+  { path: '/saved-lifts', label: 'Saved Lifts', icon: 'folder-outline' },
+  { path: '/profile', label: 'Profile', icon: 'person-outline' },
+] as const;
 
 const mobileNavItems = desktopNavItems;
 
@@ -563,8 +675,8 @@ function Navigation({
   return (
     <View style={mobile ? styles.bottomNav : [styles.sidebar, compact && styles.sidebarCompact]} accessibilityLabel="Primary navigation">
       {!mobile && (
-        <View style={styles.sidebarHeader}>
-          <Pressable accessibilityRole="link" onPress={() => navigate('/')} style={styles.sidebarWordmark}>
+        <View style={[styles.sidebarHeader, compact && styles.sidebarHeaderCompact]}>
+          <Pressable accessibilityRole="link" onPress={() => navigate('/')} style={[styles.sidebarWordmark, compact && styles.sidebarWordmarkCompact]}>
             <Wordmark compact={compact} />
           </Pressable>
           <Pressable
@@ -595,7 +707,7 @@ function Navigation({
               ]}
             >
               <View style={[styles.navIcon, active && styles.navIconActive]}>
-                <Text style={[styles.navIconText, active && styles.navIconTextActive]}>{item.short}</Text>
+                <Ionicons name={item.icon} size={22} color={active ? colors.textPrimary : colors.textMuted} />
               </View>
               {(!compact || mobile) && <Text style={[styles.navLabel, active && styles.navLabelActive]}>{item.label}</Text>}
             </Pressable>
@@ -605,7 +717,7 @@ function Navigation({
       {!mobile && (
         <View style={styles.sidebarFooter}>
           <Pressable accessibilityRole="link" accessibilityLabel="Settings" onPress={() => navigate('/settings')} style={styles.navItem}>
-            <View style={styles.navIcon}><Text style={styles.navIconText}>⚙</Text></View>
+            <View style={styles.navIcon}><Ionicons name="settings-outline" size={24} color={colors.textMuted} /></View>
             {!compact && <Text style={styles.navLabel}>Settings</Text>}
           </Pressable>
         </View>
@@ -671,6 +783,7 @@ function AppShell() {
           <View style={styles.routeArea}>
             <Outlet />
           </View>
+          <GeoAttribution />
           {mobile && <Navigation mobile />}
         </View>
       </View>
@@ -679,7 +792,7 @@ function AppShell() {
 }
 
 function AccountRoute() {
-  const { session, initializing, configError } = useAuth();
+  const { session, mediaSessionKey, initializing, configError } = useAuth();
 
   if (initializing) {
     return (
@@ -697,7 +810,7 @@ function AccountRoute() {
     );
   }
 
-  return session ? <AppShell /> : <Navigate to="/login" replace />;
+  return session ? <WebAnalysisActivityProvider key={mediaSessionKey ?? session.user.id}><AppShell /></WebAnalysisActivityProvider> : <Navigate to="/login" replace />;
 }
 
 function PageScroll({ children }: { children: React.ReactNode }) {
@@ -736,28 +849,22 @@ function CapacityCard() {
   );
 }
 
-function ActivityCard() {
+function EmptyAnalysisActivity() {
+  const { error, refresh } = useWebAnalysisActivity();
+  return <View style={styles.activityCard}><View style={styles.activityCopy}>
+    <Text style={styles.activityTitle}>No active analysis</Text>
+    <Text style={styles.activityDetail}>Record or upload a side-view squat to start an analysis.</Text>
+    {error && <Text style={styles.formError}>{error}</Text>}
+  </View>{error && <ActionButton label="Retry activity" onPress={() => void refresh()} />}</View>;
+}
+
+function ActivityCard({ activity }: { activity: AnalysisActivityItem }) {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { items, loading, error, refresh, recordQueued, removeActivity } = useWebAnalysisActivity();
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
-  const activity = items[0] ?? null;
-  const copy = activity?.stage === 'queued'
-    ? { title: 'Squat set is queued', detail: 'Waiting for an analysis worker.' }
-    : activity?.stage === 'downloading'
-      ? { title: 'Preparing your video', detail: 'Downloading the uploaded source.' }
-      : activity?.stage === 'pose'
-        ? { title: 'Estimating pose', detail: 'Tracking the lifter through the set.' }
-        : activity?.stage === 'barbell_tracking'
-          ? { title: 'Tracking the barbell', detail: 'Building the visible bar path.' }
-          : activity?.stage === 'saving'
-            ? { title: 'Saving your analysis', detail: 'Preparing the result for review.' }
-            : activity?.stage === 'ready'
-              ? { title: 'Analysis ready to review', detail: 'Your real result is ready.' }
-              : activity?.stage === 'failed'
-                ? { title: 'Analysis could not finish', detail: failureCopy(activity) }
-                : { title: 'No active analysis', detail: 'Record or upload a side-view squat to start a real analysis.' };
+  const copy = analysisStageCopy(activity);
   const toneStyle = activity?.stage === 'ready'
     ? styles.activityDotSuccess
     : !activity
@@ -784,6 +891,7 @@ function ActivityCard() {
         videoId: response.video_id,
         jobId: response.job_id,
         status: response.status,
+        sourceFileName: activity.source_file_name,
       });
     } catch (actionError) {
       setRecoveryError(actionError instanceof Error ? actionError.message : 'Unable to retry analysis.');
@@ -815,7 +923,9 @@ function ActivityCard() {
     <View style={styles.activityCard}>
       <View style={[styles.activityDot, toneStyle]} />
       <View style={styles.activityCopy}>
+        <AnalysisIdentity activity={activity} />
         <Text selectable style={styles.activityTitle}>{copy.title}</Text>
+        <AnalysisProgress activity={activity} compact />
         <Text selectable style={styles.activityDetail}>{loading && !activity ? 'Refreshing activity…' : copy.detail}</Text>
         {error ? <Text selectable style={styles.formError}>{error}</Text> : null}
         {recoveryError ? <Text selectable style={styles.formError}>{recoveryError}</Text> : null}
@@ -876,8 +986,10 @@ function useSavedLiftLibrary() {
     if (!session?.access_token) return;
     setLoading(true);
     setError(null);
+    const epoch = getPrivateMediaEpoch();
     try {
       const nextLifts = await getSavedVideos(session.access_token, signal);
+      if (signal?.aborted || epoch !== getPrivateMediaEpoch()) return;
       if (user?.id) {
         savedLiftLibraryCache = {
           userId: user.id,
@@ -926,9 +1038,10 @@ function LiftRow({
   const exercise = titleCase(lift.exercise_type);
   const reps = savedLiftRepCount(lift);
   return (
-    <Pressable
+    <WebPressable
       accessibilityRole={selectionMode ? 'checkbox' : 'link'}
-      accessibilityState={selectionMode ? { checked: selected } : undefined}
+      aria-checked={selectionMode ? selected : undefined}
+      onKeyDown={selectionMode ? handleCheckedControlKeyDown : undefined}
       accessibilityLabel={`${exercise}, ${savedLiftLoad(lift)}, ${reps} reps, ${formatSavedDate(lift.saved_at ?? lift.created_at)}`}
       onPress={onPress}
       style={({ pressed }) => [styles.liftRow, selected && styles.liftSelected, pressed && styles.liftRowPressed]}
@@ -938,7 +1051,8 @@ function LiftRow({
           {selected && <Text style={styles.checkboxMark}>✓</Text>}
         </View>
       )}
-      <Image source={lift.thumbnail_url ? { uri: lift.thumbnail_url } : previewImage} style={styles.liftThumbnail as ImageStyle} accessibilityIgnoresInvertColors />
+      <VideoThumbnail videoId={lift.id} available={lift.thumbnail_available === true && lift.storage_state !== 'pruned'} legacyUrl={lift.thumbnail_url}
+        style={styles.liftThumbnail as ImageStyle} fit="contain" />
       <View style={styles.liftRowCopy}>
         <View style={styles.liftTitleRow}>
           <Text selectable style={styles.liftExercise}>{exercise}</Text>
@@ -947,7 +1061,7 @@ function LiftRow({
         <Text selectable style={styles.liftDate}>{formatSavedDate(lift.saved_at ?? lift.created_at)}</Text>
       </View>
       {!selectionMode && <Text style={styles.liftArrow}>›</Text>}
-    </Pressable>
+    </WebPressable>
   );
 }
 
@@ -976,7 +1090,7 @@ function HomeScreen() {
         <View style={styles.sectionTitleRow}>
           <Text accessibilityRole="header" selectable style={styles.sectionTitle}>Processing activity</Text>
         </View>
-        <ActivityCard />
+        {items.length ? items.map((activity) => <ActivityCard key={activity.video_id} activity={activity} />) : <EmptyAnalysisActivity />}
       </View>
       {readyItems.length > 0 && (
         <View style={styles.pendingReviewBanner}>
@@ -1017,24 +1131,42 @@ function MetricCard({ label, value, detail }: { label: string; value: string; de
 
 function AnalyzedVideoPlayer({
   label,
-  sourceUri = '',
+  videoId,
+  accessToken,
   posterUri = '',
 }: {
   label: string;
-  sourceUri?: string;
+  videoId: string | null;
+  accessToken: string | undefined;
   posterUri?: string;
 }) {
+  const playback = useVideoPlayback(videoId, accessToken);
+  const sourceUri = typeof playback.source === 'object' && playback.source ? playback.source.uri : undefined;
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const resumeTime = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(18.933);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const unregister = registerPrivateMediaRelease(() => {
+      setPlaying(false);
+      setCurrentTime(0);
+      resumeTime.current = 0;
+      releaseBrowserMedia(video);
+    });
+    return () => { unregister(); releaseBrowserMedia(video); };
+  }, [playback.revision, sourceUri]);
+
+  useEffect(() => { resumeTime.current = 0; }, [playback.scope]);
 
   const togglePlayback = async () => {
     const video = videoRef.current;
     if (!video) return;
 
     if (video.paused) {
-      await video.play();
+      try { await video.play(); } catch { playback.onPlaybackError(); }
     } else {
       video.pause();
     }
@@ -1056,19 +1188,31 @@ function AnalyzedVideoPlayer({
   return (
     <View accessibilityLabel={label}>
       <video
+        key={playback.revision}
         ref={videoRef}
         className="peso-analyzed-video"
+        crossOrigin={playback.privateRemote ? 'use-credentials' : undefined}
         src={sourceUri}
         poster={posterUri}
         playsInline
         preload="metadata"
         aria-label={label}
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
-        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+        onLoadedMetadata={(event) => {
+          setDuration(event.currentTarget.duration);
+          event.currentTarget.currentTime = Math.min(resumeTime.current, event.currentTarget.duration || 0);
+        }}
+        onTimeUpdate={(event) => {
+          if (event.currentTarget.currentSrc && event.currentTarget.readyState >= 1) {
+            resumeTime.current = event.currentTarget.currentTime; setCurrentTime(event.currentTarget.currentTime);
+          }
+        }}
+        onError={playback.onPlaybackError}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
       />
+      {playback.loading && <Text style={styles.mutedText}>Loading video…</Text>}
+      {playback.error && <View role="alert"><Text style={styles.formError}>{playback.error}</Text><ActionButton label="Retry playback" compact onPress={playback.retry} /></View>}
       <View style={styles.reviewControls}>
         <Pressable
           accessibilityRole="button"
@@ -1132,14 +1276,16 @@ function LiftGridCard({
 }) {
   const exercise = titleCase(lift.exercise_type);
   return (
-    <Pressable
+    <WebPressable
       accessibilityRole={selectionMode ? 'checkbox' : 'link'}
-      accessibilityState={selectionMode ? { checked: selected } : undefined}
+      aria-checked={selectionMode ? selected : undefined}
+      onKeyDown={selectionMode ? handleCheckedControlKeyDown : undefined}
       accessibilityLabel={`${exercise}, ${savedLiftLoad(lift)}, ${savedLiftRepCount(lift)} reps`}
       onPress={onPress}
       style={({ pressed }) => [styles.liftGridCard, selected && styles.liftSelected, pressed && styles.liftRowPressed]}
     >
-      <Image source={lift.thumbnail_url ? { uri: lift.thumbnail_url } : previewImage} style={styles.liftGridImage as ImageStyle} accessibilityIgnoresInvertColors />
+      <VideoThumbnail videoId={lift.id} available={lift.thumbnail_available === true && lift.storage_state !== 'pruned'} legacyUrl={lift.thumbnail_url}
+        style={styles.liftGridImage as ImageStyle} fit="contain" />
       {selectionMode && (
         <View style={[styles.gridSelectionCheckbox, selected && styles.selectionCheckboxSelected]}>
           {selected && <Text style={styles.checkboxMark}>✓</Text>}
@@ -1150,7 +1296,88 @@ function LiftGridCard({
         <Text selectable style={styles.liftMeta}>{savedLiftLoad(lift)} · {savedLiftRepCount(lift)} reps</Text>
         <Text selectable style={styles.liftDate}>{formatSavedDate(lift.saved_at ?? lift.created_at)}</Text>
       </View>
-    </Pressable>
+    </WebPressable>
+  );
+}
+
+function PrivateArchiveDownload({ jobId, accessToken }: { jobId: string; accessToken: string }) {
+  const [lease, setLease] = useState<Awaited<ReturnType<typeof issueBrowserPrivateDownload>> | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const release = () => {
+      request.current?.abort();
+      request.current = null;
+      setLease(null);
+      setPending(false);
+      setError(false);
+    };
+    const unregister = registerPrivateMediaRelease(release);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+      unregister();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!lease) return;
+    const expiry = setTimeout(() => setLease(current => current === lease ? null : current),
+      Math.max(0, lease.expiresAt - Date.now()));
+    return () => clearTimeout(expiry);
+  }, [lease]);
+
+  const prepare = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setError(false);
+    try {
+      const next = await issueBrowserPrivateDownload({ kind: 'archive', id: jobId, asset: 'archive' },
+        accessToken, controller.signal);
+      if (controller.signal.aborted) return;
+      next.assertCurrent();
+      setLease(next);
+    } catch {
+      if (!controller.signal.aborted) setError(true);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setPending(false);
+      }
+    }
+  };
+
+  let ready = lease;
+  try { ready?.assertCurrent(); } catch { ready = null; }
+  if (!ready) {
+    return (
+      <View>
+        {error && <Text role="alert" style={styles.formError}>Unable to prepare this download. Try again.</Text>}
+        <ActionButton label={pending ? 'Preparing download…' : error ? 'Retry ZIP download' : 'Prepare ZIP download'}
+          compact disabled={pending} onPress={() => void prepare()} />
+      </View>
+    );
+  }
+
+  const download = ready;
+  return (
+    <a href={download.href} referrerPolicy="origin"
+      style={{ color: colors.blueText, padding: 12, fontFamily: fonts.bold }}
+      onClick={event => {
+        try {
+          download.assertCurrent();
+        } catch {
+          event.preventDefault();
+          setLease(null);
+          setError(true);
+        }
+      }}>
+      Download ZIP
+    </a>
   );
 }
 
@@ -1181,6 +1408,7 @@ function SavedLiftsScreen() {
     [filter, lifts]
   );
   const exportStorageKey = user ? `peso.saved-lift-export-job:${user.id}` : null;
+  const privateMedia = process.env.EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED === 'true';
 
   useEffect(() => {
     if (typeof window !== 'undefined') window.localStorage.setItem('peso.saved-lifts.view', view);
@@ -1282,7 +1510,7 @@ function SavedLiftsScreen() {
   return (
     <PageScroll>
       <View style={styles.savedHeader}>
-        <View>
+        <View style={{ maxWidth: '100%' }}>
           <Text accessibilityRole="header" selectable style={styles.pageHeading}>Your Saved Lifts</Text>
           <Text selectable style={styles.pageSubheading}>One source-agnostic library shared by Peso web and mobile.</Text>
         </View>
@@ -1312,25 +1540,44 @@ function SavedLiftsScreen() {
                     : 'You can leave this page; preparation continues on the backend.'}
             </Text>
           </View>
-          {exportJob.status === 'completed' && <ActionButton label="Download ZIP" compact onPress={() => void downloadExport()} />}
+          {exportJob.status === 'completed' && (privateMedia
+            ? session?.access_token && <PrivateArchiveDownload key={exportJob.id} jobId={exportJob.id} accessToken={session.access_token} />
+            : <ActionButton label="Download ZIP" compact onPress={() => void downloadExport()} />)}
         </View>
       )}
 
       {actionError && <Text selectable style={styles.formError}>{actionError}</Text>}
 
       <View style={styles.savedControls}>
-        <View style={styles.filterRow} accessibilityRole="radiogroup">
+        <View style={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Filter Saved Lifts">
           {filters.map(({ value, label }) => (
-            <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: filter === value }} onPress={() => setFilter(value)} style={[styles.filterChip, filter === value && styles.filterChipActive]}>
+            <WebPressable
+              key={value}
+              accessibilityRole="radio"
+              aria-checked={filter === value}
+              tabIndex={filter === value ? 0 : -1}
+              onKeyDown={handleCheckedControlKeyDown}
+              onPress={() => setFilter(value)}
+              style={[styles.filterChip, filter === value && styles.filterChipActive]}
+            >
               <Text style={[styles.filterChipText, filter === value && styles.filterChipTextActive]}>{label}</Text>
-            </Pressable>
+            </WebPressable>
           ))}
         </View>
-        <View style={styles.viewToggle} accessibilityRole="radiogroup">
+        <View style={styles.viewToggle} accessibilityRole="radiogroup" accessibilityLabel="Saved Lift view">
           {(['list', 'grid'] as const).map((option) => (
-            <Pressable key={option} accessibilityRole="radio" accessibilityLabel={`${titleCase(option)} View`} accessibilityState={{ checked: view === option }} onPress={() => setView(option)} style={[styles.viewToggleButton, view === option && styles.viewToggleButtonActive]}>
+            <WebPressable
+              key={option}
+              accessibilityRole="radio"
+              accessibilityLabel={`${titleCase(option)} View`}
+              aria-checked={view === option}
+              tabIndex={view === option ? 0 : -1}
+              onKeyDown={handleCheckedControlKeyDown}
+              onPress={() => setView(option)}
+              style={[styles.viewToggleButton, view === option && styles.viewToggleButtonActive]}
+            >
               <Text style={[styles.filterChipText, view === option && styles.filterChipTextActive]}>{option === 'list' ? '☰' : '▦'} {titleCase(option)}</Text>
-            </Pressable>
+            </WebPressable>
           ))}
         </View>
       </View>
@@ -1387,22 +1634,7 @@ function SavedLiftDetailScreen() {
   const { liftId } = useParams();
   const { session } = useAuth();
   const { lifts, loading, error } = useSavedLiftLibrary();
-  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
-  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const lift = lifts.find((candidate) => candidate.id === liftId);
-
-  useEffect(() => {
-    if (!lift || !session?.access_token || lift.storage_state === 'pruned') return;
-    let active = true;
-    getSavedVideoPlaybackUrl(lift.id, session.access_token)
-      .then((response) => {
-        if (active) setPlaybackUrl(response.video_url);
-      })
-      .catch((loadError) => {
-        if (active) setPlaybackError(loadError instanceof Error ? loadError.message : 'Unable to load Saved Lift video.');
-      });
-    return () => { active = false; };
-  }, [lift?.id, lift?.storage_state, session?.access_token]);
 
   if (loading) return <PageScroll><Text selectable style={styles.mutedText}>Loading Saved Lift…</Text></PageScroll>;
   if (error) return <PageScroll><Text selectable style={styles.formError}>{error}</Text></PageScroll>;
@@ -1419,7 +1651,6 @@ function SavedLiftDetailScreen() {
   const detectedReps = lift.analysis?.result_json.rep_count ?? lift.analysis?.rep_data.length ?? 0;
   const performedReps = lift.performed_reps ?? lift.corrected_rep_count ?? detectedReps;
   const cue = lift.analysis?.coaching_feedback[0] ?? lift.analysis?.summary[0] ?? 'No saved coaching cue is available.';
-  const posterUri = lift.thumbnail_url ?? '';
 
   return (
     <PageScroll>
@@ -1428,13 +1659,13 @@ function SavedLiftDetailScreen() {
       </View>
       <View style={styles.reviewGrid}>
         <View style={styles.reviewMedia}>
-          {playbackUrl ? (
-            <AnalyzedVideoPlayer label="Saved Lift video controls" sourceUri={playbackUrl} posterUri={posterUri} />
+          {lift.storage_state !== 'pruned' ? (
+            <AnalyzedVideoPlayer label="Saved Lift video controls" videoId={lift.id} accessToken={session?.access_token} posterUri={process.env.EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED === 'true' ? '' : lift.thumbnail_url ?? ''} />
           ) : (
-            <Image source={lift.thumbnail_url ? { uri: lift.thumbnail_url } : previewImage} style={styles.reviewImage as ImageStyle} accessibilityLabel={`${exercise} Saved Lift preview`} />
+            <VideoThumbnail videoId={lift.id} available={false} legacyUrl={null} style={styles.reviewImage as ImageStyle}
+              label={`${exercise} Saved Lift preview`} fit="contain" />
           )}
           {lift.storage_state === 'pruned' && <Text selectable style={styles.mediaNotice}>This Saved Lift video has expired; analysis insights remain available.</Text>}
-          {playbackError && <Text selectable style={styles.formError}>{playbackError}</Text>}
         </View>
         <View style={styles.reviewPanel}>
           <Text style={styles.eyebrow}>{formatSavedDate(lift.saved_at ?? lift.created_at).toUpperCase()}</Text>
@@ -1500,11 +1731,25 @@ function SettingsScreen() {
   const { signOut } = useAuth();
   const [analytics, setAnalytics] = useState(false);
   const [updates, setUpdates] = useState(true);
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setLogoutError(null);
+    try {
+      await signOut();
+      navigate('/login', { replace: true });
+    } catch {
+      setLogoutError('Unable to complete sign out. Check your connection and try again.');
+    } finally { setSigningOut(false); }
+  };
   return (
     <PageScroll>
       <View style={styles.settingsPage}>
         <Text accessibilityRole="header" selectable style={styles.pageHeading}>Settings</Text>
         <Text selectable style={styles.pageSubheading}>Control optional product data and account preferences.</Text>
+        {logoutError && <Text accessibilityRole="alert" style={styles.formError}>{logoutError}</Text>}
         <View style={styles.settingsCard}>
           <SettingRow title="Product analytics" description="Opt in to the limited event list. Session replay stays off." value={analytics} onChange={setAnalytics} />
           <SettingRow title="Beta updates" description="Receive important testing and availability updates." value={updates} onChange={setUpdates} />
@@ -1512,7 +1757,7 @@ function SettingsScreen() {
         <View style={styles.settingsCard}>
           <Pressable accessibilityRole="link" onPress={() => window.location.assign('/privacy')} style={styles.settingsLink}><Text style={styles.settingTitle}>Privacy Policy</Text><Text style={styles.liftArrow}>›</Text></Pressable>
           <Pressable accessibilityRole="link" onPress={() => window.location.assign('/terms')} style={styles.settingsLink}><Text style={styles.settingTitle}>Terms of Use</Text><Text style={styles.liftArrow}>›</Text></Pressable>
-          <Pressable accessibilityRole="link" onPress={() => { void signOut().then(() => navigate('/login', { replace: true })); }} style={styles.settingsLink}><Text style={[styles.settingTitle, { color: colors.red }]}>Sign out</Text><Text style={styles.liftArrow}>›</Text></Pressable>
+          <Pressable accessibilityRole="button" disabled={signingOut} accessibilityState={{ disabled: signingOut, busy: signingOut }} onPress={() => void handleSignOut()} style={styles.settingsLink}><Text style={[styles.settingTitle, { color: colors.red }]}>{signingOut ? 'Signing out…' : 'Sign out'}</Text><Text style={styles.liftArrow}>›</Text></Pressable>
         </View>
       </View>
     </PageScroll>
@@ -1521,7 +1766,6 @@ function SettingsScreen() {
 
 export default function WebApp() {
   return (
-    <WebAnalysisActivityProvider>
       <Routes>
         <Route path="/login" element={<LoginScreen />} />
         <Route path="/signup" element={<SignupScreen />} />
@@ -1533,6 +1777,7 @@ export default function WebApp() {
           <Route path="/submit" element={<WebSubmissionChoiceRoute />} />
           <Route path="/record" element={<WebRecordRoute />} />
           <Route path="/upload" element={<WebUploadRoute />} />
+          <Route path="/queued/:videoId" element={<WebQueuedRoute />} />
           <Route path="/processing/:videoId" element={<WebProcessingRoute />} />
           <Route path="/review/:videoId" element={<WebReviewRoute onLibraryChanged={invalidateSavedLiftLibraryCache} />} />
           <Route path="/saved-lifts" element={<SavedLiftsScreen />} />
@@ -1542,7 +1787,6 @@ export default function WebApp() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </WebAnalysisActivityProvider>
   );
 }
 
@@ -1567,8 +1811,11 @@ const styles = StyleSheet.create({
   sidebar: { width: 252, padding: 18, borderRightWidth: 1, borderRightColor: colors.line, backgroundColor: '#090D13' },
   sidebarCompact: { width: 86, paddingHorizontal: 12 },
   sidebarHeader: { minHeight: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  sidebarHeaderCompact: { flexDirection: 'column', gap: 8 },
+  sidebarWordmarkCompact: { flex: 0, alignItems: 'center', width: '100%' },
+  wordmarkPlaceholder: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#17233B', borderWidth: 1, borderColor: '#5578AF' },
   sidebarWordmark: { flex: 1, minWidth: 0, minHeight: 52, alignItems: 'flex-start', justifyContent: 'center' },
-  sidebarToggle: { width: 32, height: 32, borderWidth: 1, borderColor: colors.line, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  sidebarToggle: { width: 44, height: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   sidebarToggleText: { color: colors.blueText, fontFamily: fonts.bold, fontSize: 20, lineHeight: 22 },
   wordmark: { width: 118, height: 54, alignItems: 'center', justifyContent: 'center' },
   wordmarkCompact: { width: 60, height: 44 },
@@ -1578,7 +1825,7 @@ const styles = StyleSheet.create({
   navItem: { minHeight: 48, paddingHorizontal: 10, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
   navItemActive: { backgroundColor: colors.blueSoft },
   navItemPressed: { opacity: 0.72 },
-  navIcon: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#151C28' },
+  navIcon: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#151C28' },
   navIconActive: { backgroundColor: colors.brand },
   navIconText: { color: colors.textMuted, fontFamily: fonts.bold, fontSize: 11 },
   navIconTextActive: { color: '#FFFFFF' },
@@ -1606,9 +1853,14 @@ const styles = StyleSheet.create({
   form: { gap: 16, paddingTop: 28 },
   formError: { color: colors.red, fontFamily: fonts.medium, fontSize: 11, lineHeight: 17 },
   formSuccess: { color: colors.green, fontFamily: fonts.medium, fontSize: 11, lineHeight: 17 },
+  // Keep the live status region mounted without adding an empty form gap.
+  emptyFormStatus: { position: 'absolute', width: 1, height: 1, overflow: 'hidden' },
   field: { gap: 7 },
   fieldLabel: { color: colors.secondaryText, fontFamily: fonts.semibold, fontSize: 11 },
   input: { width: '100%', height: 48, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 11, backgroundColor: colors.inputBg, color: colors.textPrimary, fontFamily: fonts.regular, fontSize: 14 },
+  fieldInputWrap: { position: 'relative' },
+  passwordInput: { paddingRight: 52 },
+  passwordToggle: { position: 'absolute', top: 0, right: 4, bottom: 0, width: 44, alignItems: 'center', justifyContent: 'center' },
   inlineLink: { color: colors.blueText, fontFamily: fonts.semibold, fontSize: 12, textDecorationLine: 'underline' },
   authBackLink: { alignSelf: 'flex-start', paddingTop: 22 },
   formFooterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' },
@@ -1623,11 +1875,7 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.4 },
   buttonText: { color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 12 },
   buttonQuietText: { color: colors.blueText },
-  checkRow: { minHeight: 40, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  checkbox: { width: 20, height: 20, borderWidth: 1, borderColor: '#52617A', borderRadius: 5, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.inputBg },
-  checkboxChecked: { borderColor: colors.brand, backgroundColor: colors.brand },
   checkboxMark: { color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 12 },
-  checkLabel: { flex: 1, color: colors.secondaryText, fontFamily: fonts.regular, fontSize: 12, lineHeight: 19 },
   turnstileFixture: { padding: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: '#44526A', borderRadius: 10, backgroundColor: '#0A0E15' },
   turnstileTitle: { color: colors.secondaryText, fontFamily: fonts.semibold, fontSize: 11 },
   turnstileWidget: { minHeight: 66, marginTop: 10 },
@@ -1671,7 +1919,7 @@ const styles = StyleSheet.create({
   activityDotNeutral: { backgroundColor: '#60708A' },
   activityDotInfo: { backgroundColor: colors.brand },
   activityDotSuccess: { backgroundColor: colors.green },
-  activityCopy: { flex: 1, minWidth: 120 },
+  activityCopy: { flex: 1, minWidth: 160, gap: 8 },
   activityActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
   activityTitle: { color: colors.textPrimary, fontFamily: fonts.semibold, fontSize: 13 },
   activityDetail: { marginTop: 5, color: colors.textMuted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 17 },

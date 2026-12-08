@@ -1,0 +1,226 @@
+import json
+import os
+import ssl
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from io import StringIO
+from unittest.mock import patch
+from urllib.request import Request
+from uuid import UUID
+
+from run_public_beta_budget_monitor import SupabaseBudgetRpc, main, parse_provider, process
+
+
+NOW = datetime(2026, 9, 23, 20, 0, tzinfo=timezone.utc)
+
+
+def entry(actual="0.00", projected="0.00", checked_at=NOW, month="2026-09"):
+    return json.dumps({
+        "month": month,
+        "period_start": f"{month}-01",
+        "period_end_exclusive": "2026-10-01" if month == "2026-09" else "2026-09-01",
+        "checked_at": checked_at.isoformat(),
+        "source_reference": "Provider dashboard calendar-month detail, checked by Nathan",
+        "actual_usd": actual,
+        "projected_usd": projected,
+    })
+
+
+class FakeRpc:
+    def __init__(self):
+        self.calls = []
+        self.claimed = set()
+
+    def __call__(self, name, values):
+        self.calls.append((name, values))
+        if name == "claim_budget_alert":
+            key = (values["p_month_start"], values["p_threshold_usd"])
+            if key in self.claimed:
+                return False
+            self.claimed.add(key)
+            return True
+        if name in ("complete_budget_alert", "release_budget_alert"):
+            if name == "release_budget_alert":
+                self.claimed.discard((values["p_month_start"], values["p_threshold_usd"]))
+            return True
+        return None
+
+
+class MonitorTests(unittest.TestCase):
+    def test_delivery_check_sends_one_synthetic_message_without_reading_billing_or_calling_rpc(self):
+        email = "operator@example.invalid"
+        password = "fixture-email-password"
+        settings = {"PESO_BUDGET_EMAIL_ADDRESS": email, "PESO_BUDGET_GMAIL_APP_PASSWORD": password}
+        output = StringIO()
+        with (
+            patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]),
+            patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+            patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(["--check-email-delivery"]), 0)
+
+        rpc.assert_not_called()
+        smtp_ssl.assert_called_once()
+        self.assertEqual(smtp_ssl.call_args.args, ("smtp.gmail.com", 465))
+        self.assertEqual(smtp_ssl.call_args.kwargs["timeout"], 20)
+        tls = smtp_ssl.call_args.kwargs["context"]
+        self.assertTrue(tls.check_hostname)
+        self.assertEqual(tls.verify_mode, ssl.CERT_REQUIRED)
+        smtp = smtp_ssl.return_value.__enter__.return_value
+        smtp.login.assert_called_once_with(email, password)
+        smtp.send_message.assert_called_once()
+        message = smtp.send_message.call_args.args[0]
+        self.assertEqual(message["From"].addresses[0].addr_spec, email)
+        self.assertEqual(message["To"].addresses[0].addr_spec, email)
+        self.assertEqual(len(message["To"].addresses), 1)
+        subject = str(message["Subject"])
+        prefix = "[TEST] Peso budget email delivery check "
+        self.assertTrue(subject.startswith(prefix))
+        self.assertEqual(UUID(subject.removeprefix(prefix)).version, 4)
+        self.assertEqual(message.get_content(),
+                         "This is a synthetic email delivery check. It does not report spending or change upload intake.\n")
+        self.assertIn(f"accepted by SMTP. Check ID {subject.removeprefix(prefix)}.", output.getvalue())
+        self.assertNotIn(email, output.getvalue())
+        self.assertNotIn(password, output.getvalue())
+
+    def test_delivery_check_sanitizes_smtp_failure(self):
+        output = StringIO()
+        with (
+            patch.dict(os.environ, {"PESO_BUDGET_EMAIL_ADDRESS": "operator@example.invalid",
+                                    "PESO_BUDGET_GMAIL_APP_PASSWORD": "fixture-password"}, clear=True),
+            patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+            patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL", side_effect=OSError("private detail")),
+            redirect_stderr(output),
+        ):
+            self.assertEqual(main(["--check-email-delivery"]), 1)
+        rpc.assert_not_called()
+        self.assertNotIn("private detail", output.getvalue())
+        self.assertIn("Budget email check failed.", output.getvalue())
+
+    def test_unknown_arguments_fail_before_reading_credentials_or_calling_services(self):
+        with (
+            patch("run_public_beta_budget_monitor.os.getenv") as getenv,
+            patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+            patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(main(["--check-email-deliver"]), 2)
+        getenv.assert_not_called()
+        rpc.assert_not_called()
+        smtp_ssl.assert_not_called()
+
+    def test_exact_budget_stop_and_multiple_alerts_are_deduplicated(self):
+        rpc = FakeRpc()
+        sent = []
+        entries = {"render": entry("50.00", "50.00"),
+                   "supabase": entry(), "netlify": entry()}
+        first = process(entries, rpc, lambda threshold, month, decision: sent.append(threshold), now=NOW)
+        second = process(entries, rpc, lambda threshold, month, decision: sent.append(threshold), now=NOW)
+        self.assertEqual(first, ("paused_projected_budget", (15, 25, 35, 50)))
+        self.assertEqual(second, ("paused_projected_budget", ()))
+        self.assertEqual(sent, [15, 25, 35, 50])
+        self.assertEqual(sum(name == "disable_video_upload_admission" for name, _ in rpc.calls), 2)
+
+    def test_missing_stale_or_cross_cycle_figures_stop_intake_before_email(self):
+        for entries in (
+            {"render": entry(), "supabase": entry()},
+            {"render": entry(checked_at=NOW - timedelta(days=1, seconds=1)),
+             "supabase": entry(), "netlify": entry()},
+            {"render": entry(), "supabase": entry(month="2026-08"), "netlify": entry()},
+        ):
+            with self.subTest(entries=entries):
+                rpc = FakeRpc()
+                sent = []
+                self.assertEqual(process(entries, rpc, lambda *args: sent.append(args), now=NOW),
+                                 ("paused_missing_cost_data", ()))
+                self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+                self.assertEqual(sent, [])
+
+    def test_failed_email_releases_claim_for_retry(self):
+        rpc = FakeRpc()
+        entries = {"render": entry("15.00", "20.00"),
+                   "supabase": entry(), "netlify": entry()}
+        with self.assertRaisesRegex(RuntimeError, "email delivery failed"):
+            process(entries, rpc, lambda *args: (_ for _ in ()).throw(OSError("SMTP down")), now=NOW)
+        sent = []
+        self.assertEqual(process(entries, rpc, lambda amount, *_: sent.append(amount), now=NOW),
+                         ("measured", (15,)))
+        self.assertEqual(sent, [15])
+
+    def test_failed_milestone_does_not_delay_other_crossed_milestones(self):
+        rpc = FakeRpc()
+        entries = {"render": entry("50.00", "50.00"),
+                   "supabase": entry(), "netlify": entry()}
+        sent = []
+
+        def send(threshold, *_):
+            if threshold == 15:
+                raise OSError("SMTP rejected one alert")
+            sent.append(threshold)
+
+        with self.assertRaisesRegex(RuntimeError, "email delivery failed"):
+            process(entries, rpc, send, now=NOW)
+        self.assertEqual(sent, [25, 35, 50])
+        self.assertEqual(rpc.calls[0][0], "disable_video_upload_admission")
+        self.assertEqual(process(entries, rpc, lambda threshold, *_: sent.append(threshold), now=NOW),
+                         ("paused_projected_budget", (15,)))
+        self.assertEqual(sent, [25, 35, 50, 15])
+
+    def test_unexpected_claim_response_is_a_failure(self):
+        entries = {"render": entry("15.00", "20.00"),
+                   "supabase": entry(), "netlify": entry()}
+        with self.assertRaisesRegex(RuntimeError, "claim"):
+            process(entries, lambda *_: None, lambda *_: self.fail("email sent"), now=NOW)
+
+    def test_invalid_billing_stops_intake_even_on_arithmetic_or_parsing_limits(self):
+        for raw in (entry("1e1000000", "1e1000000"), "[" * 2000 + "0" + "]" * 2000):
+            with self.subTest(kind="decimal" if raw.startswith("{") else "nested JSON"):
+                rpc = FakeRpc()
+                entries = {"render": raw, "supabase": entry(), "netlify": entry()}
+                self.assertEqual(process(entries, rpc, lambda *_: self.fail("email sent"), now=NOW),
+                                 ("paused_missing_cost_data", ()))
+                self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+
+    def test_budget_rpc_opener_rejects_redirects(self):
+        with patch("run_public_beta_budget_monitor.build_opener") as build_opener:
+            SupabaseBudgetRpc("fixture-key")
+        handlers = build_opener.call_args.args
+        self.assertEqual(len(handlers), 1)
+        request = Request("https://provider.example.invalid/rpc")
+        self.assertIsNone(handlers[0].redirect_request(
+            request, None, 302, "Found", {}, "https://other.example.invalid/rpc",
+        ))
+
+    def test_entry_rejects_billing_cycle_total_as_calendar_month(self):
+        value = json.loads(entry())
+        value["period_start"] = "2026-09-04"
+        with self.assertRaisesRegex(ValueError, "calendar month"):
+            parse_provider("netlify", json.dumps(value))
+
+    def test_malformed_entries_fail_closed(self):
+        for replacement in ({"month": "2026-09-32"}, {"checked_at": None}, {"actual_usd": "not a price"}):
+            with self.subTest(replacement=replacement):
+                bad = json.loads(entry())
+                bad.update(replacement)
+                rpc = FakeRpc()
+                entries = {provider: entry() for provider in ("render", "supabase", "netlify")}
+                entries["render"] = json.dumps(bad)
+                self.assertEqual(process(entries, rpc, lambda *args: self.fail("email sent"), now=NOW),
+                                 ("paused_missing_cost_data", ()))
+                self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+
+    def test_invalid_email_configuration_stops_intake(self):
+        rpc = FakeRpc()
+        with patch.dict(os.environ, {
+            "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "test-service-key",
+            "PESO_BUDGET_EMAIL_ADDRESS": "invalid-address",
+            "PESO_BUDGET_GMAIL_APP_PASSWORD": "test-app-password",
+        }), patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc):
+            self.assertEqual(main(), 1)
+        self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+
+
+if __name__ == "__main__":
+    unittest.main()
