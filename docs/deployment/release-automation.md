@@ -1,100 +1,100 @@
 # Web Beta release workflow
 
-`.github/workflows/release.yml` implements a manually dispatched release for a
-full commit SHA on protected `main`. It creates candidate evidence, runs source,
-security, type, backend, frontend, migration-policy, container and size checks,
-then sequences private staging, authenticated staging acceptance, production
-promotion and production readiness verification. The Render deploy helper sends
-the same explicit `commitId` to the API and worker and checks the reported live
-revision. Netlify receives the locally built artifact from that checkout.
+[Web Beta Release](../../.github/workflows/release.yml) runs from `main` for a
+full candidate SHA reachable from protected `main`. It requires a successful
+Security Checks run on that commit. Use a candidate that includes the release
+scripts. Dispatch a fresh run for a retry so an earlier approval cannot authorize
+new deploys.
 
-The workflow is intentionally fail-closed while phase 0 is open. It skips hosted
-stage and production jobs unless:
+The release runs serially across both environments. Render's Git backed API and
+worker use the same explicit commit SHA, and the workflow waits for Render to
+report that SHA on both live deploys. The locally tested Docker image ID is
+retained as CI evidence. Netlify receives separate validated staging and
+production static builds made from the same commit.
 
-- `PESO_RELEASE_AUTOMATION_PHASE_ZERO_COMPLETE` is `true` in repository Actions
-  variables after the provider and first-launch evidence has been reviewed;
-- `config/staging-web-release-binding.json` is `private-config-verified` for
-  staging; and
-- `config/combined-web-release-binding.json` is `private-candidate-verified` for
-  production.
+## Activation
 
-The binding files currently say `pending`, and the launch plan still lists
-first-launch gates. Validation can create a candidate record, but hosted deploys
-remain skipped until those records and protections are completed.
+Keep `PESO_RELEASE_AUTOMATION_PHASE_ZERO_COMPLETE` unset until the
+[release automation prerequisites](release-automation-plan.md#0-close-prerequisites-for-hosted-automation)
+and the [first launch gates](public-beta-launch-plan.md) are complete. Validation
+can still produce a candidate record. The staging binding must also be
+`private-config-verified` and the production binding must be
+`private-candidate-verified` before their respective jobs run.
 
-## GitHub Actions configuration
+Use branch restrictions for protected `main` in each GitHub environment.
+Configure required reviewers on `web-staging`, `staging-acceptance`,
+`production`, and `production-verification`. Confirm the exact Netlify sites,
+deploy contexts, visibility, private logs, and public build values. Confirm
+the Render services, Git source, Dockerfile, environment values and database
+connections. Disable competing provider automatic deployments before handing
+routine release control to this workflow. The existing protected release PR
+remains part of initial launch. Routine deployment selects the accepted
+protected-main SHA through GitHub environment approval.
 
-Create the following GitHub environments and protect `production` with required
-reviewers. Keep approval rules separate for `web-staging`, `staging-acceptance`,
-`production`, and `production-verification` so credentials are available only
-to the job that uses them.
+Repository Actions variables include `NETLIFY_CLI_VERSION` and
+`SUPABASE_CLI_VERSION`, each an exact reviewed version. The migration parser
+uses the history and dry-run format reviewed for Supabase CLI 2.98.2. If the
+Render pair overrides the source's default model version, set
+`PESO_ANALYSIS_MODEL_VERSION` from verified runtime settings.
 
-Repository variables:
+| Environment | Variables | Secrets |
+| --- | --- | --- |
+| `web-staging` | `PESO_STAGING_NETLIFY_SITE_ID`, `PESO_STAGING_WEB_ORIGIN`, `PESO_STAGING_API_URL`, `PESO_STAGING_AUTH_CHALLENGE_URL`, `PESO_STAGING_PRIVATE_MEDIA_ENABLED`, `PESO_STAGING_RENDER_API_SERVICE_ID`, `PESO_STAGING_RENDER_WORKER_SERVICE_ID` | `NETLIFY_AUTH_TOKEN`, `RENDER_API_KEY`, `SUPABASE_DB_URL`, `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `EXPO_PUBLIC_TURNSTILE_SITE_KEY` |
+| `production` | `PESO_PRODUCTION_NETLIFY_SITE_ID`, `PESO_PRODUCTION_WEB_ORIGIN`, `PESO_PRODUCTION_API_URL`, `PESO_PRODUCTION_AUTH_CHALLENGE_URL`, `PESO_PRODUCTION_SUPABASE_URL`, `PESO_PRODUCTION_PRIVATE_MEDIA_ENABLED`, `PESO_PRODUCTION_RENDER_API_SERVICE_ID`, `PESO_PRODUCTION_RENDER_WORKER_SERVICE_ID` | `NETLIFY_AUTH_TOKEN`, `RENDER_API_KEY`, `SUPABASE_DB_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `EXPO_PUBLIC_TURNSTILE_SITE_KEY` |
+| `staging-acceptance` | Required reviewers | |
+| `production-verification` | `PESO_PRODUCTION_API_URL` and required reviewers | |
 
-- `PESO_RELEASE_AUTOMATION_PHASE_ZERO_COMPLETE`
-- `PESO_ANALYSIS_MODEL_VERSION` (the provider-verified Render API/worker setting)
-- `NETLIFY_CLI_VERSION` (exact `x.y.z` version)
-- `SUPABASE_CLI_VERSION`
+Use distinct environment credentials. Use the narrowest available provider
+access. Keep database URLs, browser state, test accounts and media outside
+GitHub Actions artifacts.
 
-`web-staging` variables: `PESO_STAGING_NETLIFY_SITE_ID`,
-`PESO_STAGING_WEB_ORIGIN`, `PESO_STAGING_API_URL`,
-`PESO_STAGING_AUTH_CHALLENGE_URL`, `PESO_STAGING_PRIVATE_MEDIA_ENABLED`,
-`PESO_STAGING_RENDER_API_SERVICE_ID`, `PESO_STAGING_RENDER_WORKER_SERVICE_ID`.
+## Review migrations
 
-`web-staging` secrets: `NETLIFY_AUTH_TOKEN`, `RENDER_API_KEY`,
-`SUPABASE_DB_URL`, `EXPO_PUBLIC_SUPABASE_URL`,
-`EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
-`EXPO_PUBLIC_TURNSTILE_SITE_KEY`. The staging database URL is validated against
-the `iseqgaewjpjcxrndibep` project before the migration read and dry run.
+For changes that include migrations, dispatch with `migration_preview_only`
+first. The workflow produces separate staging and production `plan.json` and
+`plan.sha256` files containing the target, candidate SHA, applied versions,
+pending SQL files and hashes. Production excludes the pinned Azure-only
+migration under the [Web MVP migration policy](web-mvp-migrations.md). Any remote
+history discrepancy or unexpected CLI output stops deployment.
 
-`staging-acceptance` variables: `PESO_STAGING_NETLIFY_SITE_ID`,
-`PESO_STAGING_WEB_ORIGIN`, `PESO_STAGING_API_URL`, and
-`PESO_STAGING_SUPABASE_URL`. Secrets: `PESO_E2E_SUPABASE_SERVICE_ROLE_KEY`,
-`PESO_E2E_SIGNUP_EMAIL`, `PESO_E2E_SIGNUP_PASSWORD`, and
-`PESO_E2E_STORAGE_STATE_BASE64` (the private Playwright storage-state JSON,
-base64 encoded).
+Review the exact pending SQL and recovery procedure. Routine expands may add
+tables, nullable columns or new API objects when existing code and permissions
+remain compatible. Use the separate migration procedure for drops, renames,
+changes to existing privileges or contracts, blocking rewrites, or data
+backfills. Set `REVIEWED_MIGRATION_PLAN_SHA256` on each protected deploy
+environment for the reviewed nonempty plan. Leave it unset for a release with
+no pending SQL. The deploy run recalculates the plan, requires the same digest
+before applying SQL, and confirms the apply with a new dry run before deploying
+code. If the plan changes or application stops mid-chain, obtain fresh evidence
+before dispatching again.
 
-`production` variables: `PESO_PRODUCTION_NETLIFY_SITE_ID`,
-`PESO_PRODUCTION_WEB_ORIGIN`, `PESO_PRODUCTION_API_URL`,
-`PESO_PRODUCTION_AUTH_CHALLENGE_URL`, `PESO_PRODUCTION_SUPABASE_URL`,
-`PESO_PRODUCTION_RENDER_API_SERVICE_ID`, and
-`PESO_PRODUCTION_RENDER_WORKER_SERVICE_ID`. Secrets: `NETLIFY_AUTH_TOKEN`,
-`RENDER_API_KEY`, `SUPABASE_DB_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
-`EXPO_PUBLIC_TURNSTILE_SITE_KEY`. The database URL is validated against the
-`jfgiydtrskpqxyorvvbc` project before migration inspection.
+## Review staging and production
 
-`production-verification` needs `PESO_PRODUCTION_API_URL` as a variable.
+When staging deploys, use the approved test accounts and media lifecycle to
+check login, upload, queue progress, completed review, playback, save, discard,
+and isolation between two owners. Check API readiness, worker heartbeat,
+queue age, and errors. Run the existing Chromium browser suite using the
+[private staging procedure](dedicated-staging-preflight-20261116.md#hosted-acceptance-and-fixture-cleanup),
+including fixture reconciliation, and retain private evidence. The job summary
+supplies the exact `staging smoke passed <sha> <web-id> <api-id> <worker-id>`
+comment. Enter it in the `staging-acceptance` approval after those checks pass.
+The workflow reads the approval for the matching run and deploy IDs before
+production can request approval.
 
-Do not reuse credentials between environments. Use a Render key scoped to the
-approved services where provider permissions allow it. Keep logs and artifacts
-free of database URLs, keys, passwords, storage state and private user media.
+After production deploys, verify the served release identity, redirects and
+headers. Use the approved account and small test clip to sign in, upload, follow
+the queue, open the review and confirm cleanup. Check worker heartbeat, queue
+age and provider errors. Enter the exact `production smoke passed <sha>
+<web-id> <api-id> <worker-id>` comment from the promotion job summary in the
+`production-verification` approval after verification succeeds. Run browser
+and media checks with the approved accounts and fixture procedure outside CI.
+The workflow records who reviewed them and separately checks API readiness.
 
-## Migration behavior
-
-Both environments get a migration list and dry-run bound to the selected source
-and the exact protected database URL. A staging dry run with pending migrations
-stops before the application deploy; production does the same before any
-production service changes. The current migration baseline and routine
-expand-migration classification are not yet approved for automatic application.
-Apply reviewed migrations through their migration-specific recovery procedure,
-then rerun the release workflow after the target history matches the candidate.
-The workflow never applies the full repository migration directory as a routine
-deployment, never repairs history, and never rolls back database state by
-redeploying old application code.
-
-## Release evidence and remaining manual acceptance
-
-The 90-day candidate artifact records the selected SHA, root/web/dashboard
-lockfile hashes, migration names and hashes, model version, backend Dockerfile
-hash and image ID, and expected provider targets. Staging and production job
-summaries record deploy IDs and snapshot the previously published Netlify deploy
-and live Render revisions as rollback targets. Production readiness verification checks API
-readiness; the authorized bounded authenticated upload-to-review smoke flow,
-worker heartbeat/queue review and cleanup confirmation remain a protected
-human acceptance until an approved production fixture and media lifecycle are
-configured. A successful workflow run alone does not claim those checks passed.
-
-If an environment's binding is pending, the hosted job is skipped rather than
-guessing a target. If the migration dry run is non-empty, promotion stops and
-the migration-specific procedure must be completed first. Keep the public beta
-private until the existing launch plan authorizes exposure.
+Download the run's release record along with its staging and production
+migration evidence. Before a deploy, the job captures the currently published
+Netlify deploy and the live Render revisions. Confirm these are known good
+before approving a change. If verification fails, use the
+[intake stop procedure](intake-stop.md) when needed, republish the last known
+good web deploy and restore the recorded Render deployments after confirming
+compatibility with the current schema. Reconcile database state using the
+migration-specific recovery procedure.

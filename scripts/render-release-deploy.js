@@ -18,6 +18,7 @@ async function request(url, options = {}) {
       ...options.headers,
     },
     signal: AbortSignal.timeout(30000),
+    redirect: 'error',
   });
   const body = await response.text();
   if (!response.ok) throw new Error(`Render API returned HTTP ${response.status} for ${url.replace(base, 'Render API')}.`);
@@ -30,7 +31,7 @@ async function deploy() {
     body: JSON.stringify({ commitId: sourceSha }),
   });
   const deployId = result?.id || result?.deploy?.id;
-  if (!deployId) throw new Error('Render accepted the deploy request without returning a deployment ID.');
+  if (!/^dep-[a-z0-9]+$/.test(deployId || '')) throw new Error('Render did not return a valid deployment ID.');
   console.log(deployId);
 }
 
@@ -47,7 +48,7 @@ async function waitForLive() {
       console.log(JSON.stringify({ service_id: serviceId, deploy_id: deployId, source_sha: deployedSha, status }));
       return;
     }
-    if (['build_failed', 'update_failed', 'canceled', 'deactivated'].includes(status)) {
+    if (['build_failed', 'pre_deploy_failed', 'update_failed', 'canceled', 'deactivated'].includes(status)) {
       throw new Error(`Render deployment ${deployId} ended with status ${status}.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 15000));
@@ -61,7 +62,10 @@ async function snapshot() {
   const live = rows.map((row) => row?.deploy || row)
     .find((deployRecord) => deployRecord?.status === 'live' && deployRecord?.id);
   if (!live) throw new Error(`Render service ${serviceId} has no live rollback deployment.`);
-  const deployedSha = live?.commit?.id || live?.commitId || null;
+  const deployedSha = live?.commit?.id || live?.commitId;
+  if (!/^dep-[a-z0-9]+$/.test(live.id) || !/^[a-f0-9]{40}$/.test(deployedSha || '')) {
+    throw new Error('Render did not report a valid source revision and deployment ID for rollback.');
+  }
   console.log(JSON.stringify({ service_id: serviceId, deploy_id: live.id, source_sha: deployedSha }));
 }
 
