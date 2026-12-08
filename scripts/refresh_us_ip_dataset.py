@@ -15,11 +15,12 @@ import ipaddress
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.request import urlopen
 from uuid import uuid4
 
 
@@ -147,10 +148,28 @@ def download(release: str) -> bytes:
     # Only a validated month can select a public official URL; no arbitrary URL.
     release_window(release, datetime.now(timezone.utc))
     url = f"https://download.db-ip.com/free/dbip-country-lite-{release}.csv.gz"
-    with urlopen(url, timeout=45) as response:
-        if response.url != url:
-            raise ValueError("Unexpected dataset redirect.")
-        data = response.read(MAX_COMPRESSED_BYTES + 1)
+    # Before curl 8.4, --max-filesize cannot bound transfers of unknown length.
+    curl_version = subprocess.run(
+        ["curl", "--disable", "--version"], capture_output=True, check=True, timeout=5,
+    )
+    version = re.match(rb"curl (\d+)\.(\d+)\.(\d+)\b", curl_version.stdout)
+    if not version or tuple(map(int, version.groups())) < (8, 4, 0):
+        raise ValueError("DB-IP download requires curl 8.4 or later.")
+    with tempfile.TemporaryDirectory(prefix="peso-geography-") as directory:
+        path = Path(directory) / "dataset.csv.gz"
+        result = subprocess.run(
+            ["curl", "--disable", "--proto", "=https", "--fail", "--silent",
+             "--max-time", "45", "--max-filesize", str(MAX_COMPRESSED_BYTES),
+             "--output", str(path), "--write-out", "%{http_code}", url],
+            capture_output=True, timeout=50,
+        )
+        # Leave redirects disabled and reject every response other than HTTP 200.
+        if result.returncode == 63:
+            raise ValueError("Download too large.")
+        if result.returncode or result.stdout != b"200":
+            raise ValueError("Official DB-IP download failed.")
+        with path.open("rb") as source:
+            data = source.read(MAX_COMPRESSED_BYTES + 1)
     if len(data) > MAX_COMPRESSED_BYTES:
         raise ValueError("Download too large.")
     return data
