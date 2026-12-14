@@ -39,7 +39,15 @@ test('fresh Render pairs have matched compute and isolated Supabase projects', (
     assert.ok(api.includes(`name: peso-public-beta${suffix}-api\n`));
     assert.ok(worker.includes(`name: peso-public-beta${suffix}-${workerName}\n`));
     assert.match(api, /plan: 0\.5c-512mb/);
-    assert.match(api, /healthCheckPath: \/health\/ready/);
+    assert.match(worker, /^worker\n/);
+    if (environment === 'production') {
+      assert.match(api, /^pserv\n/);
+      assert.doesNotMatch(api, /healthCheckPath:|domains:/);
+      assert.ok(api.includes('    dockerCommand: python -m uvicorn app.main:create_private_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers --ssl-keyfile /etc/secrets/peso-api.key --ssl-certfile /etc/secrets/peso-api-chain.pem\n'));
+    } else {
+      assert.match(api, /^web\n/);
+      assert.match(api, /healthCheckPath: \/health\/ready/);
+    }
     assert.match(worker, /plan: 1c-2g/);
     assert.match(worker, /dockerCommand: python -m app\.jobs\.analysis_worker/);
     for (const block of [api, worker]) {
