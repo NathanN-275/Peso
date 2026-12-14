@@ -3,6 +3,7 @@ services:
   - type: web
     name: peso-public-beta-api
     runtime: docker
+    region: virginia
     plan: 0.5c-512mb
     dockerfilePath: ./Dockerfile.mvp
     dockerContext: .
@@ -20,16 +21,10 @@ services:
       - key: BACKEND_CORS_ALLOW_PRIVATE_NETWORK
         value: "false"
       - key: PRIVATE_MEDIA_ENABLED
-        sync: false
-      - key: PRIVATE_MEDIA_PUBLIC_ORIGIN
-        sync: false
-      - key: PRIVATE_MEDIA_BROWSER_ORIGINS
-        sync: false
+        value: "false"
       - key: SUPABASE_URL
         value: https://jfgiydtrskpqxyorvvbc.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
-      - key: SUPABASE_JWT_SECRET
         sync: false
       - key: CLEANUP_JOB_TOKEN
         sync: false
@@ -55,6 +50,7 @@ services:
   - type: worker
     name: peso-public-beta-analysis-worker
     runtime: docker
+    region: virginia
     plan: 1c-2g
     dockerfilePath: ./Dockerfile.mvp
     dockerContext: .
@@ -73,16 +69,10 @@ services:
       - key: BACKEND_CORS_ALLOW_PRIVATE_NETWORK
         value: "false"
       - key: PRIVATE_MEDIA_ENABLED
-        sync: false
-      - key: PRIVATE_MEDIA_PUBLIC_ORIGIN
-        sync: false
-      - key: PRIVATE_MEDIA_BROWSER_ORIGINS
-        sync: false
+        value: "false"
       - key: SUPABASE_URL
         value: https://jfgiydtrskpqxyorvvbc.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
-      - key: SUPABASE_JWT_SECRET
         sync: false
       - key: CLEANUP_JOB_TOKEN
         sync: false

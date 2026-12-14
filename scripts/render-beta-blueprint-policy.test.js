@@ -50,17 +50,10 @@ test('fresh Render pairs have matched compute and isolated Supabase projects', (
       assert.ok(block.includes(`value: https://${projectRef}.supabase.co\n`));
       assert.ok(block.includes(`INTAKE_STOP_PROJECTED_MONTHLY_USD\n        value: "${preferences.stop_new_uploads_at_projected_monthly_usd}"`));
       assert.match(block, /SAVED_VIDEO_STORAGE_TTL_HOURS\n\s+value: "72"/);
-      if (environment === 'student') {
-        assert.match(block, /PRIVATE_MEDIA_ENABLED\n\s+value: "false"\n/);
-        assert.doesNotMatch(block, /PRIVATE_MEDIA_PUBLIC_ORIGIN|PRIVATE_MEDIA_BROWSER_ORIGINS/);
-        assert.doesNotMatch(block, /SUPABASE_JWT_SECRET/);
-      } else {
-        assert.match(block, /PRIVATE_MEDIA_ENABLED\n\s+sync: false/);
-        assert.match(block, /SUPABASE_JWT_SECRET\n\s+sync: false/);
-        for (const key of ['PRIVATE_MEDIA_PUBLIC_ORIGIN', 'PRIVATE_MEDIA_BROWSER_ORIGINS']) {
-          assert.match(block, new RegExp(`${key}\n\\s+sync: false`));
-        }
-      }
+      assert.match(block, /PRIVATE_MEDIA_ENABLED\n\s+value: "false"\n/);
+      assert.doesNotMatch(block, /PRIVATE_MEDIA_PUBLIC_ORIGIN|PRIVATE_MEDIA_BROWSER_ORIGINS/);
+      assert.doesNotMatch(block, /SUPABASE_JWT_SECRET/);
+      if (environment === 'production') assert.match(block, /^    region: virginia$/m);
       assert.ok(block.includes(`BACKEND_CORS_ORIGINS\n        ${cors}\n`));
       for (const key of ['BUDGET_SHUTDOWN_TOKEN', 'SUPABASE_SERVICE_ROLE_KEY', 'CLEANUP_JOB_TOKEN']) {
         assert.match(block, new RegExp(`${key}\n\\s+sync: false`));
