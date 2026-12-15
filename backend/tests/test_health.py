@@ -17,13 +17,13 @@ with patch.dict(
   },
   clear=False,
 ):
-  from app.main import app, create_private_api
+  from app import main
   from app.services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
 
 
 class HealthRoutesTest(unittest.TestCase):
   def setUp(self) -> None:
-    self.client = TestClient(app)
+    self.client = TestClient(main.app)
 
   def tearDown(self) -> None:
     self.client.close()
@@ -65,14 +65,14 @@ class HealthRoutesTest(unittest.TestCase):
 )
 class PrivateApiStartupTest(unittest.TestCase):
   def test_checks_schema_before_returning_app(self, settings, repo) -> None:
-    self.assertIs(create_private_api(), app)
+    self.assertIs(main.create_private_api(), main.app)
     repo.return_value.check_readiness.assert_called_once_with()
 
   def test_missing_schema_prevents_startup(self, settings, repo) -> None:
     from fastapi import HTTPException
     repo.return_value.check_readiness.side_effect = RuntimeError("missing queue")
     with self.assertRaises(HTTPException) as failure:
-      create_private_api()
+      main.create_private_api()
     self.assertEqual(failure.exception.status_code, 503)
 
   def test_rejects_unexpected_settings_before_database_access(self, settings, repo) -> None:
@@ -83,7 +83,7 @@ class PrivateApiStartupTest(unittest.TestCase):
       ("private_media_enabled", True),
     ):
       with self.subTest(setting=key), patch.object(settings, key, value), self.assertRaises(RuntimeError):
-        create_private_api()
+        main.create_private_api()
     repo.assert_not_called()
 
 
