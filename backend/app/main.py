@@ -14,7 +14,7 @@ from .routes.upload_reservations import router as upload_reservations_router
 from .routes.budget_admission import router as budget_admission_router
 from .routes.profile import router as profile_router
 from .services.security_logging import configure_security_logging
-from .services.config import get_settings
+from .services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT, get_settings
 from .services.http_client import close_pooled_async_http_client, close_pooled_http_client
 from .services.analysis_job_repository import AnalysisJobRepository
 
@@ -91,6 +91,19 @@ def readinesscheck() -> dict[str, str]:
     ) from error
 
   return {"status": "ready"}
+
+
+def create_private_api() -> FastAPI:
+  """Check application readiness before Render's TCP probe can succeed."""
+  if (
+    settings.backend_env != "production"
+    or settings.runtime_profile != "web-mvp"
+    or settings.supabase_url != SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"]
+    or settings.private_media_enabled
+  ):
+    raise RuntimeError("Private API requires the production web profile with private media disabled.")
+  readinesscheck()
+  return app
 
 
 @app.on_event("shutdown")

@@ -1,13 +1,13 @@
 # Fresh Public Web Beta production services. Review the exact source before provisioning.
 services:
-  - type: web
+  - type: pserv
     name: peso-public-beta-api
     runtime: docker
     region: virginia
     plan: 0.5c-512mb
     dockerfilePath: ./Dockerfile.mvp
     dockerContext: .
-    healthCheckPath: /health/ready
+    dockerCommand: python -m uvicorn app.main:create_private_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers --ssl-keyfile /etc/secrets/peso-api.key --ssl-certfile /etc/secrets/peso-api-chain.pem
     autoDeployTrigger: "off"
     envVars:
       - key: PESO_RUNTIME_PROFILE
