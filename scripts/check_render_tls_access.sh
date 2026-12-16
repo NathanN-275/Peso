@@ -16,7 +16,8 @@ check_access() {
   probe_image="$(docker build --quiet --network none --build-arg "BASE=$1" --file - "$probe" <<'DOCKER'
 ARG BASE
 FROM ${BASE}
-COPY --chown=0:1000 --chmod=0440 peso-api.key peso-api-chain.pem /etc/secrets/
+# The source files already have mode 0440. Leave the parent searchable.
+COPY --chown=0:1000 peso-api.key peso-api-chain.pem /etc/secrets/
 DOCKER
 )"
   docker run --rm --network none --read-only --cap-drop ALL \
@@ -25,6 +26,7 @@ import os, pathlib, stat, sys
 private = sys.argv[1] == "private"
 assert (os.geteuid(), os.getegid()) == (10001, 10001)
 assert set(os.getgroups()) - {10001} == ({1000} if private else set())
+assert os.access("/etc/secrets", os.X_OK), "Probe directory must be searchable"
 for name in ("peso-api.key", "peso-api-chain.pem"):
     path = pathlib.Path("/etc/secrets") / name
     info = path.stat()
