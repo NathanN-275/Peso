@@ -35,6 +35,15 @@ COPY --from=python-build /opt/venv /opt/venv
 WORKDIR /app
 COPY backend/app ./app
 COPY --from=python-build /build/backend/app/analysis/models ./app/analysis/models
-USER 10001:10001
+# Only the private API needs Render's group-readable runtime secret files.
+# An explicit GID in USER disables supplementary groups. Keep the default
+# unchanged and allow only the two non-root identities below.
+ARG PESO_MVP_USER=10001:10001
+RUN case "$PESO_MVP_USER" in \
+      10001:10001) ;; \
+      10001) addgroup -g 1000 renderfiles && addgroup peso renderfiles ;; \
+      *) exit 1 ;; \
+    esac
+USER ${PESO_MVP_USER}
 EXPOSE 10000
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "10000", "--no-proxy-headers"]
