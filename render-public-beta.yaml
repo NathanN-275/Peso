@@ -10,6 +10,7 @@ services:
     dockerCommand: python -m uvicorn app.main:create_private_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers --ssl-keyfile /etc/secrets/peso-api.key --ssl-certfile /etc/secrets/peso-api-chain.pem
     autoDeployTrigger: "off"
     envVars:
+      - fromGroup: peso-private-api-tls
       - key: PESO_RUNTIME_PROFILE
         value: web-mvp
       - key: BACKEND_ENV
