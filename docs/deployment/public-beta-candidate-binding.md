@@ -1,6 +1,8 @@
 # Combined candidate binding
 
-The fresh production API and analysis worker use `render-public-beta.yaml`,
+Deploy the private production API from `render-public-beta.yaml` first.
+After private access and readiness checks pass, deploy the analysis worker
+from `render-public-beta-worker.yaml` under a separate approval. Both use
 `Dockerfile.mvp`, Supabase video Storage and PesoDatabase. The fresh staging
 pair uses `render-public-beta-staging.yaml` and `peso-staging`. Each pair has
 one Starter API and one 1 CPU / 2 GB worker with automatic deployment off.
@@ -20,7 +22,9 @@ alert delivery and cleanup schedules have their own acceptance gates.
 `config/combined-web-release-binding.json` remains pending. Before marking it
 `private-candidate-verified`, record the new project's exact site ID/origin,
 verified beta API URL, fresh API and worker IDs, backend source commit and
-reviewed Blueprint SHA-256. Replace the historical service ID pins in the
+the API Blueprint SHA-256. Keep the separately reviewed worker Blueprint
+SHA-256 alongside the worker ID in the release evidence. An API-only
+deployment leaves the web binding pending. Replace the historical service ID pins in the
 validator and follow the exact-occurrence review for the source scanner.
 Verify provider access controls on production, previews and branches. This
 status describes private candidate infrastructure evidence only; it is not

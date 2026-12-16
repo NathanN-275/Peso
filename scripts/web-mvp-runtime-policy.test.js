@@ -20,10 +20,9 @@ test('MVP image retains the complete verified media build while excluding the Az
   assert.match(read('Dockerfile.mvp.dockerignore'), /^backend\/app\/services\/azure_blob_storage\.py$/m);
 });
 
-test('both public Render services select the Azure-free MVP image and Supabase provider', () => {
-  const blocks = read('render-public-beta.yaml').split(/  - type: /).slice(1);
-  assert.equal(blocks.length, 2);
-  for (const block of blocks) {
+test('both production Blueprints select the Azure-free MVP image and Supabase provider', () => {
+  for (const file of ['render-public-beta.yaml', 'render-public-beta-worker.yaml']) {
+    const block = read(file);
     assert.match(block, /dockerfilePath: \.\/Dockerfile\.mvp\n/);
     assert.match(block, /PESO_RUNTIME_PROFILE\n\s+value: web-mvp/);
     assert.match(block, /UPLOAD_STORAGE_PROVIDER\n\s+value: supabase/);
