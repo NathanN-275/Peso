@@ -5,6 +5,7 @@ on:
     paths:
       - render-beta.yaml
       - render-public-beta.yaml
+      - render-public-beta-worker.yaml
       - render-public-beta-staging.yaml
       - Dockerfile
       - Dockerfile.mvp
@@ -101,6 +102,7 @@ jobs:
           : "${RENDER_WORKSPACE_ID:?Configure the non-production Render workspace ID as a repository variable.}"
           render blueprints validate render-beta.yaml --workspace "$RENDER_WORKSPACE_ID"
           render blueprints validate render-public-beta.yaml --workspace "$RENDER_WORKSPACE_ID"
+          render blueprints validate render-public-beta-worker.yaml --workspace "$RENDER_WORKSPACE_ID"
           render blueprints validate render-public-beta-staging.yaml --workspace "$RENDER_WORKSPACE_ID"
 
       - name: Run policy and release-environment tests

@@ -5,7 +5,7 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const beta = fs.readFileSync(path.join(root, 'render-beta.yaml'), 'utf8');
-const publicBeta = fs.readFileSync(path.join(root, 'render-public-beta.yaml'), 'utf8');
+const YAML = require('yaml');
 const production = fs.readFileSync(path.join(root, 'render.yaml'), 'utf8');
 const netlify = fs.readFileSync(path.join(root, 'netlify.toml'), 'utf8');
 const workflow = fs.readFileSync(path.join(root, '.github/workflows/render-beta-validate.yml'), 'utf8');
@@ -26,49 +26,76 @@ test('Render beta is isolated from the unchanged production Blueprint', () => {
   assert.doesNotMatch(beta, /name: Peso-backend|name: peso-analysis-worker\n/);
 });
 
-test('fresh Render pairs have matched compute and isolated Supabase projects', () => {
+function readServices(file) {
+  const blueprint = YAML.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+  assert.deepEqual(Object.keys(blueprint), ['services'], file);
+  return blueprint.services;
+}
+
+test('production API and worker have independent plans, staging stays paired', () => {
+  const apiFile = 'render-public-beta.yaml';
+  const workerFile = 'render-public-beta-worker.yaml';
+  const apiOnly = readServices(apiFile);
+  const workerOnly = readServices(workerFile);
+  assert.equal(apiOnly.length, 1);
+  assert.equal(workerOnly.length, 1);
+  const api = apiOnly[0];
+  assert.equal(api.type, 'pserv');
+  assert.equal(api.name, 'peso-public-beta-api');
+  assert.ok(!('domains' in api) && !('healthCheckPath' in api));
+  assert.equal(api.dockerCommand, 'python -m uvicorn app.main:create_private_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers --ssl-keyfile /etc/secrets/peso-api.key --ssl-certfile /etc/secrets/peso-api-chain.pem');
+  assert.equal(workerOnly[0].name, 'peso-public-beta-analysis-worker');
+  assert.equal(workerOnly[0].maxShutdownDelaySeconds, 300);
+
+  const staging = readServices('render-public-beta-staging.yaml');
+  assert.equal(staging.length, 2);
+  assert.equal(staging[0].type, 'web');
+  assert.equal(staging[0].name, 'peso-public-beta-staging-api');
+  assert.equal(staging[0].healthCheckPath, '/health/ready');
+  assert.equal(staging[1].name, 'peso-public-beta-staging-worker');
+
   const preferences = require('../config/public-beta-owner-preferences.json');
   const stagingBinding = require('../config/staging-web-release-binding.json');
-  const staging = fs.readFileSync(path.join(root, 'render-public-beta-staging.yaml'), 'utf8');
-  for (const [blueprint, suffix, workerName, environment, projectRef, otherProjectRef, cors] of [
-    [publicBeta, '', 'analysis-worker', 'production', preferences.supabase_project_ref, 'iseqgaewjpjcxrndibep', 'sync: false'],
-    [staging, '-staging', 'worker', 'student', 'iseqgaewjpjcxrndibep', preferences.supabase_project_ref, `value: ${stagingBinding.site_origin}`],
+  for (const [services, environment, project, cors] of [
+    [[api, workerOnly[0]], 'production', preferences.supabase_project_ref, { sync: false }],
+    [staging, 'student', 'iseqgaewjpjcxrndibep', { value: stagingBinding.site_origin }],
   ]) {
-    const [api, worker, ...extra] = blueprint.split(/  - type: /).slice(1);
-    assert.equal(extra.length, 0);
-    assert.ok(api.includes(`name: peso-public-beta${suffix}-api\n`));
-    assert.ok(worker.includes(`name: peso-public-beta${suffix}-${workerName}\n`));
-    assert.match(api, /plan: 0\.5c-512mb/);
-    assert.match(worker, /^worker\n/);
-    if (environment === 'production') {
-      assert.match(api, /^pserv\n/);
-      assert.doesNotMatch(api, /healthCheckPath:|domains:/);
-      assert.ok(api.includes('    dockerCommand: python -m uvicorn app.main:create_private_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers --ssl-keyfile /etc/secrets/peso-api.key --ssl-certfile /etc/secrets/peso-api-chain.pem\n'));
-    } else {
-      assert.match(api, /^web\n/);
-      assert.match(api, /healthCheckPath: \/health\/ready/);
-    }
-    assert.match(worker, /plan: 1c-2g/);
-    assert.match(worker, /dockerCommand: python -m app\.jobs\.analysis_worker/);
-    for (const block of [api, worker]) {
-      assert.match(block, /autoDeployTrigger: "off"/);
-      assert.match(block, /dockerfilePath: \.\/Dockerfile\.mvp/);
-      assert.match(block, /UPLOAD_STORAGE_PROVIDER\n\s+value: supabase/);
-      assert.ok(block.includes(`PESO_DEPLOYMENT_ENVIRONMENT\n        value: ${environment}\n`));
-      assert.ok(block.includes(`value: https://${projectRef}.supabase.co\n`));
-      assert.ok(block.includes(`INTAKE_STOP_PROJECTED_MONTHLY_USD\n        value: "${preferences.stop_new_uploads_at_projected_monthly_usd}"`));
-      assert.match(block, /SAVED_VIDEO_STORAGE_TTL_HOURS\n\s+value: "72"/);
-      assert.match(block, /PRIVATE_MEDIA_ENABLED\n\s+value: "false"\n/);
-      assert.doesNotMatch(block, /PRIVATE_MEDIA_PUBLIC_ORIGIN|PRIVATE_MEDIA_BROWSER_ORIGINS/);
-      assert.doesNotMatch(block, /SUPABASE_JWT_SECRET/);
-      if (environment === 'production') assert.match(block, /^    region: virginia$/m);
-      assert.ok(block.includes(`BACKEND_CORS_ORIGINS\n        ${cors}\n`));
+    assert.equal(services[0].plan, '0.5c-512mb');
+    assert.equal(services[1].type, 'worker');
+    assert.equal(services[1].plan, '1c-2g');
+    assert.equal(services[1].dockerCommand, 'python -m app.jobs.analysis_worker');
+    for (const service of services) {
+      assert.equal(service.autoDeployTrigger, 'off');
+      assert.equal(service.runtime, 'docker');
+      assert.equal(service.dockerfilePath, './Dockerfile.mvp');
+      assert.equal(service.dockerContext, '.');
+      if (environment === 'production') assert.equal(service.region, 'virginia');
+      const env = Object.fromEntries(service.envVars.map(({ key, ...entry }) => [key, entry]));
+      assert.equal(Object.keys(env).length, service.envVars.length, 'duplicate environment key');
+      assert.deepEqual(env.PESO_DEPLOYMENT_ENVIRONMENT, { value: environment });
+      assert.deepEqual(env.SUPABASE_URL, { value: `https://${project}.supabase.co` });
+      assert.deepEqual(env.UPLOAD_STORAGE_PROVIDER, { value: 'supabase' });
+      assert.deepEqual(env.UPLOAD_RESERVATIONS_ENABLED, { value: 'true' });
+      assert.deepEqual(env.INTAKE_STOP_PROJECTED_MONTHLY_USD, { value: String(preferences.stop_new_uploads_at_projected_monthly_usd) });
+      assert.deepEqual(env.SAVED_VIDEO_STORAGE_TTL_HOURS, { value: '72' });
+      assert.deepEqual(env.PRIVATE_MEDIA_ENABLED, { value: 'false' });
+      assert.deepEqual(env.BACKEND_CORS_ORIGINS, cors);
       for (const key of ['BUDGET_SHUTDOWN_TOKEN', 'SUPABASE_SERVICE_ROLE_KEY', 'CLEANUP_JOB_TOKEN']) {
-        assert.match(block, new RegExp(`${key}\n\\s+sync: false`));
+        assert.deepEqual(env[key], { sync: false });
       }
-      assert.ok(!block.includes(otherProjectRef));
-      assert.doesNotMatch(block, /US_IP_BETA_ENABLED|TRUSTED_PROXY_CIDRS|main\.usepeso\.com|name: peso-beta-/);
+      const otherProject = environment === 'production' ? 'iseqgaewjpjcxrndibep' : preferences.supabase_project_ref;
+      assert.ok(!JSON.stringify(service).includes(otherProject));
+      assert.doesNotMatch(JSON.stringify(service), /SUPABASE_JWT_SECRET|PRIVATE_MEDIA_PUBLIC_ORIGIN|PRIVATE_MEDIA_BROWSER_ORIGINS|US_IP_BETA_ENABLED|TRUSTED_PROXY_CIDRS|main\.usepeso\.com|peso-beta-/);
     }
+  }
+});
+
+test('each production Blueprint triggers validation without provisioning', () => {
+  const config = YAML.parse(workflow);
+  const commands = config.jobs.validate.steps.flatMap(step => (step.run || '').split('\n'));
+  for (const file of ['render-public-beta.yaml', 'render-public-beta-worker.yaml']) {
+    assert.ok(config.on.pull_request.paths.includes(file));
+    assert.ok(commands.includes(`render blueprints validate ${file} --workspace "$RENDER_WORKSPACE_ID"`));
   }
 });
 
