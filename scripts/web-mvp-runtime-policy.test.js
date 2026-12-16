@@ -14,7 +14,9 @@ test('MVP image retains the complete verified media build while excluding the Az
   const mvp = read('Dockerfile.mvp');
   const normalized = mvp.replace('COPY backend/requirements-mvp.txt ./requirements.txt', 'COPY backend/requirements.txt ./requirements.txt')
     .replace('ENV PESO_RUNTIME_PROFILE=web-mvp \\\n    PYTHONDONTWRITEBYTECODE=1', 'ENV PYTHONDONTWRITEBYTECODE=1');
-  assert.equal(normalized, read('Dockerfile'));
+  const userBlock = "# Only the private API needs Render's group-readable runtime secret files.\n# An explicit GID in USER disables supplementary groups. Keep the default\n# unchanged and allow only the two non-root identities below.\nARG PESO_MVP_USER=10001:10001\nRUN case \"$PESO_MVP_USER\" in \\\n      10001:10001) ;; \\\n      10001) addgroup -g 1000 renderfiles && addgroup peso renderfiles ;; \\\n      *) exit 1 ;; \\\n    esac\nUSER ${PESO_MVP_USER}";
+  assert.ok(normalized.includes(userBlock));
+  assert.equal(normalized.replace(userBlock, 'USER 10001:10001'), read('Dockerfile'));
   assert.match(read('Dockerfile.mvp.dockerignore'), /^\*\*$/m);
   assert.match(read('Dockerfile.mvp.dockerignore'), /^!backend\/requirements-mvp\.txt$/m);
   assert.match(read('Dockerfile.mvp.dockerignore'), /^backend\/app\/services\/azure_blob_storage\.py$/m);

@@ -76,6 +76,7 @@ test('production API and worker have independent plans, staging stays paired', (
       assert.ok(variables.every(entry => typeof entry.key === 'string' && entry.key.length > 0));
       const env = Object.fromEntries(variables.map(({ key, ...entry }) => [key, entry]));
       assert.equal(Object.keys(env).length, variables.length, 'duplicate environment key');
+      assert.deepEqual(env.PESO_MVP_USER, service === api ? { value: '10001' } : undefined);
       assert.deepEqual(env.PESO_DEPLOYMENT_ENVIRONMENT, { value: environment });
       assert.deepEqual(env.SUPABASE_URL, { value: `https://${project}.supabase.co` });
       assert.deepEqual(env.UPLOAD_STORAGE_PROVIDER, { value: 'supabase' });

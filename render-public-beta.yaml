@@ -11,6 +11,8 @@ services:
     autoDeployTrigger: "off"
     envVars:
       - fromGroup: peso-private-api-tls
+      - key: PESO_MVP_USER
+        value: "10001"
       - key: PESO_RUNTIME_PROFILE
         value: web-mvp
       - key: BACKEND_ENV
