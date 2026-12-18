@@ -12,4 +12,3 @@ _CONFIG = HingeRule(
 
 def analyze(frames, *, view="side", equipment=None):
     return analyze_hinge(_CONFIG, frames, view=view, equipment=equipment)
-

@@ -54,4 +54,3 @@ def test_observed_path_has_displacement_and_timestamp():
     assert entry["confidence"] == "limited"
     assert "frame width" in entry["message"]
     assert entry["timestamp_ms"] == analyze(frames)["reps"][0]["end_ms"]
-

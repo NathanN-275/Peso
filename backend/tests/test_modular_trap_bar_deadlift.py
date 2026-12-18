@@ -57,4 +57,3 @@ def test_incomplete_bar_coverage_withholds_not_body_checks():
     result = checks_by_id(analyze(frames, equipment=equipment))
     assert result["bar_path"]["confidence"] == "unreliable"
     assert result["lockout"]["confidence"] == "limited"
-

@@ -203,4 +203,3 @@ def analyze_hinge(rule, frames, *, view="side", equipment=None):
         checks = [_check(k, "unreliable", "No complete, continuously visible side-view rep; "
                          "include the setup and standing finish.", None) for k in ids]
     return {"reps": reps, "checks": checks}
-

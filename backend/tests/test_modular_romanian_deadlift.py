@@ -54,4 +54,3 @@ def test_two_top_start_cycles_and_no_deep_knee_bend_substitution():
     assert len(result["reps"]) == 2
     assert result["reps"][0]["end_ms"] <= result["reps"][1]["start_ms"]
     assert analyze(clip(top_start=True, knee_x=.72))["reps"] == []
-

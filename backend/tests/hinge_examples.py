@@ -36,4 +36,3 @@ def occlude(frames):
 
 def checks_by_id(result):
     return {c["id"]: c for c in result["checks"]}
-

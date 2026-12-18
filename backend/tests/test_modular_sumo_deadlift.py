@@ -54,4 +54,3 @@ def test_manual_bar_measurement_but_not_pose_proxy():
     for source, confidence in (("manual_barbell", "limited"), ("wrist_proxy", "unreliable")):
         check = checks_by_id(analyze(frames, equipment=bar(frames, source)))["bar_path"]
         assert check["confidence"] == confidence
-
