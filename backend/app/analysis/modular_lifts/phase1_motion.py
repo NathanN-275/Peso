@@ -78,6 +78,29 @@ def observed_drift(equipment, name, start, end):
     return max(xs) - min(xs)
 
 
+
+def feature_check(rule, frame, side, t):
+    """Report a visible landmark relationship, not a universal correctness cutoff."""
+    feature = rule["feature"]
+    joints = {"hip_knee_height": ("hip", "knee"), "front_elbow_height": ("elbow", "shoulder"),
+              "goblet_hand_height": ("wrist", "shoulder"), "zercher_elbow_height": ("elbow", "hip"),
+              "wrist_elbow_offset": ("wrist", "elbow"), "wrist_shoulder_offset": ("wrist", "shoulder")}
+    first, second = joints[feature]
+    a, b = (point(frame, side, key) for key in (first, second))
+    if not a or not b:
+        return check(feature, "unreliable", f"Keep the {first} and {second} visible to compare their positions.", t)
+    horizontal = "offset" in feature
+    axis = 0 if horizontal else 1
+    delta = a[axis] - b[axis]
+    position = (("right of" if delta > 0 else "left of") if horizontal
+                else ("below" if delta > 0 else "above"))
+    if abs(delta) < 0.015:
+        desc = f"approximately aligned with the {second} in {'horizontal position' if horizontal else 'height'}"
+    else:
+        desc = f"{abs(delta):.1%} of the frame {'width' if horizontal else 'height'} {position} the {second}"
+    return check(feature, "limited", f"At the measured reversal the {first} was {desc} in this view. "
+                 + rule["feature_boundary"], t)
+
 def run(rule, frames, *, view="side", equipment=None):
     checks, reps = [], []
     if view != "side":
@@ -118,10 +141,10 @@ def run(rule, frames, *, view="side", equipment=None):
             if ready(v):
                 start = t
             elif start is not None and far(v):
-                mid, peak = t, v
+                mid, peak, turn_frame = t, v, frame
             continue
         if (reverse and v > peak) or (not reverse and v < peak):
-            mid, peak = t, v
+            mid, peak, turn_frame = t, v, frame
         if not ready(v):
             continue
         if t-start >= MIN_CYCLE_MS:
@@ -130,6 +153,7 @@ def run(rule, frames, *, view="side", equipment=None):
                 {"name": phase_a, "start_ms": start, "end_ms": mid},
                 {"name": phase_b, "start_ms": mid, "end_ms": t}]})
             checks.append(check(rule["motion_check"], "limited", rule["motion_message"], mid))
+            checks.append(feature_check(rule, turn_frame, side, mid))
             name = rule["equipment_track"]
             delta = observed_drift(equipment, name, start, t) if name else None
             if delta is not None:
