@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from math import acos, degrees, hypot, isfinite
 from typing import Mapping
 
+from .evidence import observed_equipment
+
 
 @dataclass(frozen=True)
 class PullRule:
@@ -38,7 +40,7 @@ def angle(a, b, c):
 
 @dataclass(frozen=True)
 class Sample:
-    t: int
+    t: float
     elbow: float
     shoulder: tuple
     hip: tuple
@@ -66,7 +68,7 @@ def sample(frame, side):
     if elbow is None or length < .04:
         return None
     lean = degrees(acos(max(-1., min(1., (h[1]-s[1])/length))))
-    return Sample(int(t), elbow, s, h, w, length, lean)
+    return Sample(t, elbow, s, h, w, length, lean)
 
 
 def traveled(cfg, start, peak):
@@ -116,27 +118,63 @@ def check(name, confidence, message, timestamp):
     return {"id": name, "confidence": confidence, "message": message, "timestamp_ms": timestamp}
 
 
-def track_check(name, equipment, start, end, height):
-    track = equipment.get(name, ()) if isinstance(equipment, Mapping) else ()
-    if isinstance(track, Mapping):
-        track = track.get("samples", track.get("points", ()))
-    accepted = []
-    if isinstance(track, (list, tuple)):
-        for p in track:
-            if (coord(p) and p.get("source") in ("observed","manual","manual_barbell","detected","detector")
-                    and number(p.get("confidence")) and .5 <= p["confidence"] <= 1
-                    and number(p.get("timestamp_ms")) and start <= p["timestamp_ms"] <= end):
-                accepted.append(p)
-    times = [p["timestamp_ms"] for p in accepted]
-    if (len(times) < 3 or times[0]-start > 100 or end-times[-1] > 100
-            or any(not 0 < b-a <= 500 for a,b in zip(times,times[1:]))):
-        return check(f"{name}_path", "unreliable",
-                     f"Keep the {name.replace('_', ' ')} visible to measure its path.", start)
-    drift = max(p["x"] for p in accepted)-min(p["x"] for p in accepted)
-    travel = max(p["y"] for p in accepted)-min(p["y"] for p in accepted)
-    return check(f"{name}_path", "reliable",
-                 f"Observed vertical travel {travel/height:.2f} torso lengths; horizontal span {drift/height:.2f}.", start)
+def point_distance(a, b):
+    return hypot(a[0]-b[0], a[1]-b[1])
 
+
+def track_check(name, tracks, side_samples, working_side, start, peak, end):
+    """Only measure observed equipment that follows the visible row, not a wrist proxy."""
+    withheld = check(f"{name}_path", "unreliable",
+                     f"Keep the {name.replace('_', ' ')} and working arm visible together through the repetition.",
+                     start.t)
+    scale = start.torso
+    times = [t for t in side_samples[working_side] if start.t <= t <= end.t]
+    track = tracks.get(name, {})
+    if len(times) < 3 or any(t not in track for t in times):
+        return withheld
+
+    anchor_side = working_side if name == "barbell" else name.split("_", 1)[0]
+    opposite = "right" if anchor_side == "left" else "left"
+    other = side_samples[opposite]
+    primary = side_samples[anchor_side]
+    if any(t not in primary for t in times):
+        return withheld
+
+    path = [track[t] for t in times]
+    anchor = [primary[t].wrist for t in times]
+    dual = [t for t in times if t in other]
+    if name == "barbell" and len(dual) == len(times):
+        # The visible detector point may be at bar center, not at either hand.
+        # Both hands must additionally show a compatible vertical row.
+        paired = [other[t].wrist for t in times]
+        if (any(abs(a[1]-b[1]) > .45*scale for a,b in zip(anchor,paired))
+                or min(other[t].wrist[1]-other[peak.t].wrist[1] for t in (start.t,end.t)) < .12*scale):
+            return withheld
+        anchor = [((a[0]+b[0])/2, (a[1]+b[1])/2) for a,b in zip(anchor, paired)]
+    elif name != "barbell" and dual:
+        # If visible hands overlap or the other hand fits better, side attribution is unresolved.
+        preference = sum(point_distance(track[t], other[t].wrist)-point_distance(track[t], primary[t].wrist)
+                         for t in dual) / len(dual)
+        if preference < .08*scale:
+            return withheld
+
+    proximity = .35 if name == "barbell" else .27
+    if any(point_distance(a, p) > proximity*scale for a,p in zip(anchor,path)):
+        return withheld
+    top = times.index(peak.t)
+    wrist_rise = min(anchor[0][1], anchor[-1][1])-anchor[top][1]
+    equipment_rise = min(path[0][1], path[-1][1])-path[top][1]
+    if wrist_rise < .15*scale or equipment_rise < max(.13*scale, .45*wrist_rise):
+        return withheld
+    # Reject single-frame jumps mismatched to hand motion even if each point lies nearby.
+    if any(point_distance((b[0]-a[0], b[1]-a[1]), (q[0]-p[0], q[1]-p[1])) > .34*scale
+           for a,b,p,q in zip(anchor,anchor[1:],path,path[1:])):
+        return withheld
+
+    drift = max(p[0] for p in path)-min(p[0] for p in path)
+    travel = max(p[1] for p in path)-min(p[1] for p in path)
+    return check(f"{name}_path", "reliable",
+                 f"Observed vertical travel {travel/scale:.2f} torso lengths; horizontal span {drift/scale:.2f}.", start.t)
 
 def analyze_pull(cfg, frames, *, view, equipment):
     frames = list(frames or [])
@@ -146,8 +184,14 @@ def analyze_pull(cfg, frames, *, view, equipment):
     result = {"reps": [], "checks": []}
     checks = result["checks"]
     # Never stitch left and right landmarks to make a repetition.
-    candidates = [cycles(cfg, [sample(f, side) for f in frames]) for side in ("left","right")] if valid_view else []
-    reps = max(candidates, key=len, default=[])
+    sides = ("left", "right")
+    series = {side: [sample(f, side) for f in frames] for side in sides} if valid_view else {}
+    candidates = {side: cycles(cfg, seq) for side,seq in series.items()}
+    working_side = max(candidates, key=lambda side: len(candidates[side]), default=None)
+    reps = candidates.get(working_side, [])
+    side_samples = {side: {p.t:p for p in seq if p is not None} for side,seq in series.items()}
+    tracks = {name: {p["timestamp_ms"]:(p["x"],p["y"]) for p in track}
+              for name,track in observed_equipment(equipment).items()} if cfg.tracks else {}
     if not reps:
         reason = ("Record from the side to assess this motion." if not valid_view else
                   "No complete, clearly visible repetition; keep the arm and trunk in frame.")
@@ -161,7 +205,7 @@ def analyze_pull(cfg, frames, *, view, equipment):
         checks.append(check("torso_motion","reliable",
                             f"Visible trunk angle changed by {swing:.0f}°." +
                             (" Compare trunk position at the start and finish." if swing > cfg.torso_swing else ""),peak.t))
-        checks.extend(track_check(name, equipment, start.t,end.t,start.torso) for name in cfg.tracks)
+        checks.extend(track_check(name, tracks, side_samples, working_side, start, peak, end) for name in cfg.tracks)
     if cfg.mode in ("bodyweight","pulldown"):
         checks.append(check("grip_orientation","unreliable",
                             "Grip orientation cannot be determined from arm landmarks.", first))
