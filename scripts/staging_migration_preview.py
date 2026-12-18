@@ -202,7 +202,7 @@ def run_preview(repo, *, source, cli, psql, ca, secret):
   require(sha(cert)==STAGING_CA_SHA256, "unreviewed_staging_ca")
   conn = staging_transport(secret)
   with TemporaryDirectory(prefix="peso-staging-preview-") as directory:
-    tmp = Path(directory)
+    tmp = Path(directory).resolve()
     protected_file(tmp/"ca.pem",cert)
     protected_file(tmp/"passfile",conn.passfile_line.encode("utf-8"))
     migrations = tmp/"supabase/migrations"
@@ -221,7 +221,8 @@ def run_preview(repo, *, source, cli, psql, ca, secret):
     require_exact_history(list(files),parse_json(before))
     # Do not connect via CLI when the independent read-only pre-probe or full history fails.
     try:
-      result = run_local_tool([str(cli),"db","push","--db-url",conn.cli_uri,"--dry-run","--agent","no"],
+      result = run_local_tool([str(cli),"db","push","--db-url",conn.cli_uri,"--dry-run","--agent","no",
+                               "--workdir",str(tmp)],
                               tmp,clean,combined=True)
       dry_run = result.stdout.decode("utf-8")
     finally:

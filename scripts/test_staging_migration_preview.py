@@ -112,7 +112,7 @@ class StagingEvidence(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, b"2.98.2\n", b"")
             self.assertEqual(argv[1:4], ["db", "push", "--db-url"])
             self.assertIn("default_transaction_read_only=on", argv[4])
-            self.assertEqual(argv[5:], ["--dry-run", "--agent", "no"])
+            self.assertEqual(argv[5:], ["--dry-run", "--agent", "no", "--workdir", str(cwd.resolve())])
             self.assertEqual(kwargs.get("stderr"), subprocess.STDOUT)
             if fail_dry_run:
                 return subprocess.CompletedProcess(argv, 1, b'synthetic-sensitive-echo', None)

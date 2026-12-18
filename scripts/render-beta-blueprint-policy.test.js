@@ -151,7 +151,7 @@ test('only the historical private main deploy receives the bound Render beta env
   assert.doesNotMatch(netlify, /EXPO_PUBLIC_|PESO_RELEASE_ENV/);
 });
 
-test('beta validation runs Blueprint, policy, runtime, and peso-staging migration gates without deploying', () => {
+test('beta validation runs Blueprint, policy, and runtime gates without deploying', () => {
   assert.match(workflow, /render blueprints validate render-beta\.yaml --workspace "\$RENDER_WORKSPACE_ID"/);
   assert.match(workflow, /render blueprints validate render-public-beta-staging\.yaml --workspace "\$RENDER_WORKSPACE_ID"/);
   assert.match(workflow, /RENDER_API_KEY: \$\{\{ secrets\.RENDER_API_KEY \}\}/);
@@ -160,21 +160,39 @@ test('beta validation runs Blueprint, policy, runtime, and peso-staging migratio
   assert.match(workflow, /python -m pytest tests/);
   assert.match(workflow, /docker build --pull/);
   assert.match(workflow, /verify_container_runtime\.sh/);
-  assert.match(workflow, /node scripts\/student-environment\.js --database-only/);
-  assert.match(workflow, /supabase migration list --db-url "\$SUPABASE_DB_URL"/);
-  assert.match(workflow, /supabase db push --db-url "\$SUPABASE_DB_URL" --dry-run/);
-  assert.doesNotMatch(workflow, /render deploys create|render blueprint sync|supabase db push --db-url "\$SUPABASE_DB_URL"\s*$/m);
+  assert.deepEqual(Object.keys(YAML.parse(workflow).jobs), ['validate']);
+  assert.doesNotMatch(workflow, /SUPABASE_DB_URL|supabase db push|supabase migration list|render deploys create|render blueprint sync/);
 });
 
-test('manual staging preview pins reviewed source without accepting arbitrary branches or mutable refs', () => {
+test('manual beta validation pins reviewed source without accepting arbitrary branches or mutable refs', () => {
   assert.match(workflow, /release_sha:\n\s+description:[^\n]+\n\s+required: true\n\s+type: string/);
   assert.match(workflow, /refs\/heads\/main\|refs\/heads\/feat\/combined-public-beta/);
   assert.match(workflow, /git merge-base --is-ancestor "\$EXPECTED_SOURCE_COMMIT" "\$GITHUB_SHA"/);
   assert.match(workflow, /\^\[a-f0-9\]\{40\}\$/);
   assert.match(workflow, /test "\$\(git rev-parse HEAD\)" = "\$EXPECTED_SOURCE_COMMIT"/);
-  assert.match(workflow, /ref: \$\{\{ inputs\.release_sha \}\}/);
-  assert.match(workflow, /needs: validate[\s\S]*environment: student/);
-  assert.match(workflow, /source_commit=%s\\nworkflow_commit=%s\\n/);
-  assert.match(workflow, /sha256sum supabase\/migrations\/\*\.sql/);
   assert.doesNotMatch(workflow, /pull_request_target|secrets: inherit/);
+});
+
+test('staging zero-pending preview never runs on PRs or reads the secret in setup', () => {
+  const raw = fs.readFileSync(path.join(root, '.github/workflows/staging-migration-preview.yml'), 'utf8');
+  const doc = YAML.parse(raw);
+  assert.deepEqual(doc.on, { workflow_dispatch: null });
+  assert.deepEqual(doc.permissions, { contents: 'read' });
+  assert.deepEqual(Object.keys(doc.jobs), ['preview']);
+  const job = doc.jobs.preview;
+  assert.equal(job.if, "github.event_name == 'workflow_dispatch' && github.repository == 'NathanN-275/Peso' && github.ref == 'refs/heads/main' && github.run_attempt == 1");
+  assert.equal(job.environment, 'student');
+  const [checkout, setup, check] = job.steps;
+  assert.equal(job.steps.length, 3);
+  assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
+  assert.deepEqual(checkout.with, { ref: '${{ github.sha }}', 'fetch-depth': 0, 'persist-credentials': false });
+  assert.match(setup.run, /0f59df9e6837e876f309e0b4f47005133c51296e85a02727b2927f33ed9adb2d/);
+  assert.match(setup.run, /700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7/);
+  assert.match(setup.run, /releases\/download\/v2\.98\.2\/supabase_linux_amd64\.tar\.gz/);
+  assert.equal((setup.run.match(/sha256sum --check --status/g) || []).length, 2);
+  assert.equal(check.env.SUPABASE_DB_URL, '${{ secrets.SUPABASE_DB_URL }}');
+  assert.deepEqual(raw.match(/\$\{\{\s*secrets\.[^}]+\}\}/g), ['${{ secrets.SUPABASE_DB_URL }}']);
+  assert.match(check.run, /python3 -B scripts\/staging_migration_preview\.py/);
+  assert.match(check.run, /--source f583a61114f7cd9285ae5cd830a3e9a6b6434955/);
+  assert.doesNotMatch(raw, /upload-artifact|supabase db push|\|\s*tee|RENDER_API_KEY|set -x/);
 });

@@ -1,0 +1,68 @@
+name: Verify staging migration history and dry run
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: peso-staging-zero-pending-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'NathanN-275/Peso' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: student
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare and verify staging-only tools
+        id: tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          psql_bin="$(command -v psql)"
+          test -x "$psql_bin"
+          directory="$(mktemp -d "$RUNNER_TEMP/peso-staging-tools.XXXXXXXX")"
+          curl --disable --fail --silent --show-error --location --max-redirs 3 \
+            --proto '=https' --proto-redir '=https' --max-time 90 \
+            --output "$directory/supabase.tar.gz" \
+            'https://github.com/supabase/cli/releases/download/v2.98.2/supabase_linux_amd64.tar.gz'
+          printf '%s  %s\n' \
+            '0f59df9e6837e876f309e0b4f47005133c51296e85a02727b2927f33ed9adb2d' \
+            "$directory/supabase.tar.gz" | sha256sum --check --status
+          tar -xOzf "$directory/supabase.tar.gz" -- supabase > "$directory/supabase"
+          chmod 700 "$directory/supabase"
+          curl --disable --fail --silent --show-error --location --max-redirs 3 \
+            --proto '=https' --proto-redir '=https' --max-time 30 \
+            --output "$directory/ca.pem" \
+            'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt'
+          printf '%s  %s\n' \
+            '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7' \
+            "$directory/ca.pem" | sha256sum --check --status
+          printf 'cli=%s\npsql=%s\nca=%s\n' "$directory/supabase" "$psql_bin" "$directory/ca.pem" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the exact staging ledger without writes
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PESO_STAGING_CLI: ${{ steps.tools.outputs.cli }}
+          PESO_STAGING_PSQL: ${{ steps.tools.outputs.psql }}
+          PESO_STAGING_CA: ${{ steps.tools.outputs.ca }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_migration_preview.py \
+            --source f583a61114f7cd9285ae5cd830a3e9a6b6434955 \
+            --cli "$PESO_STAGING_CLI" \
+            --psql "$PESO_STAGING_PSQL" \
+            --ca "$PESO_STAGING_CA"
