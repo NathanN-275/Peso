@@ -34,7 +34,7 @@ def test_routed_lift_is_experimental_with_two_evidenced_cycles(slug, case):
     assert not poor["reps"] and {c["confidence"] for c in poor["checks"]} == {"unreliable"}
 
 
-@pytest.mark.parametrize("mutate", [{"visibility": float("nan")}, {"x": float("inf")},
+@pytest.mark.parametrize("mutate", [{"visibility": float("nan")}, {"x": float("inf")}, {"x": -0.4}, {"y": 1.1},
                                    {"tracking_state": "estimated"}, {"chain_valid": False},
                                    {"visual_only": True}, {"accepted_source": "gap"}])
 def test_pose_point_rejects_non_measurements(mutate):
@@ -50,3 +50,11 @@ def test_bad_equipment_sample_withholds_horizontal_range(bad):
               for t in (0, 250, 500)]
     points[1].update(bad)
     assert observed_drift({"barbell": points}, "barbell", 0, 500) is None
+
+def test_horizontal_elbow_extension_is_not_an_overhead_press():
+    fixture = import_module("test_modular_overhead_press").TestOverheadPress()
+    frames = fixture.clip()[:3]
+    # Racked -> sideways extension at shoulder height -> racked is not an overhead reach.
+    frames[1]["landmarks"]["left_elbow"].update(x=.54, y=.5)
+    frames[1]["landmarks"]["left_wrist"].update(x=.68, y=.5)
+    assert not analyze_experimental("overhead_press", frames)["reps"]
