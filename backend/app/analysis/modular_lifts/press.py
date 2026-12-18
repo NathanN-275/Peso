@@ -132,7 +132,9 @@ def _equipment_check(equipment, rule, start, turn, end):
             if min(abs(extreme-track[i][1]) for i in (0,-1)) < .035 or max(near)-min(near) > 300:
                 return _missing(key, turn, "A distinct turning point was not visible for each dumbbell.")
             turns.append((min(near)+max(near))/2)
-        return _check(key, turn, f"The observed dumbbell turning points were about {round(abs(turns[0]-turns[1]))} ms apart; camera sampling limits precision.")
+        travel = [round(100*(max(y for _,y in tr)-min(y for _,y in tr)),1) for tr in tracks]
+        return dict(_check(key, turn, f"The observed dumbbell turning points were about {round(abs(turns[0]-turns[1]))} ms apart. Left/right vertical travel was {travel[0]}%/{travel[1]}% of image height; perspective affects this comparison."),
+                    left_image_excursion=travel[0]/100, right_image_excursion=travel[1]/100)
     if rule.equipment == "barbell":
         track = _observations(equipment, "barbell", start, end)
         if not track:
@@ -216,4 +218,13 @@ def analyze_press(frames, rule, *, view="side", equipment=None):
         eq = _equipment_check(equipment,rule,start,turn,end)
         if eq is not None:
             checks.append(eq)
+    # Do not compare across untracked reps; doing so disguises gaps in visual evidence.
+    db = [c for c in checks if c["id"] == "independent_dumbbell_timing"]
+    if len(db) >= 2 and all("left_image_excursion" in c for c in db):
+        spreads = []
+        for side_name in ("left","right"):
+            values = [c[side_name+"_image_excursion"] for c in db]
+            spreads.append(round((max(values)-min(values))*100,1))
+        checks.append(_check("dumbbell_excursion_consistency",db[-1]["timestamp_ms"],
+            f"Across {len(db)} tracked reps, the range of left/right vertical travel varied by {spreads[0]}%/{spreads[1]}% of image height. This assumes a fixed camera."))
     return dict(reps=reps,checks=checks)
