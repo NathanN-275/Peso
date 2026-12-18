@@ -12,6 +12,10 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..analysis.modular_lifts.catalog import (
+  UPLOAD_EXERCISES as ALLOWED_EXERCISE_TYPES,
+  UPLOAD_VIEWS as ALLOWED_VIEW_TYPES,
+)
 from ..analysis.manual_tracking import validate_tracking_setup
 from ..services.auth import get_current_user_id
 from ..services.legacy_storage import get_azure_blob_storage
@@ -30,12 +34,6 @@ from ..services.upload_reservations import UploadReservationRepository
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/upload-reservations", tags=["upload-reservations"])
-ALLOWED_EXERCISE_TYPES = {
-  "squat", "front squat", "zercher squat", "box squat", "goblet squat",
-  "bench press", "incline bench press", "deadlift", "romanian deadlift",
-  "overhead press", "barbell row",
-}
-ALLOWED_VIEW_TYPES = {"side", "front"}
 
 
 class StrictRequestModel(BaseModel):

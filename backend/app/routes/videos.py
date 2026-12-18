@@ -11,6 +11,11 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..analysis.modular_lifts.catalog import (
+  UPLOAD_EXERCISES as ALLOWED_EXERCISE_TYPES,
+  UPLOAD_VIEWS as ALLOWED_VIEW_TYPES,
+  is_legacy_squat,
+)
 from ..analysis.side_squat.quality_preflight import (
   QUALITY_PREFLIGHT_MODEL_VERSION,
   QUALITY_PREFLIGHT_THRESHOLD_VERSION,
@@ -51,20 +56,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 QUEUEABLE_ANALYSIS_STATUSES = ("uploaded", "failed")
 IDEMPOTENT_ANALYSIS_STATUSES = {"queued", "processing", "completed"}
-ALLOWED_EXERCISE_TYPES = {
-  "squat",
-  "front squat",
-  "zercher squat",
-  "box squat",
-  "goblet squat",
-  "bench press",
-  "incline bench press",
-  "deadlift",
-  "romanian deadlift",
-  "overhead press",
-  "barbell row",
-}
-ALLOWED_VIEW_TYPES = {"side", "front"}
 ALLOWED_SOURCE_TYPES = {"camera", "camera_roll"}
 DEFAULT_SAVED_PAGE_LIMIT = 20
 MAX_SAVED_PAGE_LIMIT = 50
@@ -366,7 +357,7 @@ def _normalize_label(value: str) -> str:
 
 
 def _is_side_view_squat(exercise_type: str, view_type: str) -> bool:
-  return view_type == "side" and exercise_type.endswith("squat")
+  return view_type == "side" and is_legacy_squat(exercise_type)
 
 
 def _quality_preflight_is_current(preflight: object) -> bool:

@@ -17,6 +17,7 @@ from .feedback_engine import build_depth_summary_debug, build_feedback
 from .exercises.front_squat import FrontSquatAnalyzer, repair_front_pose_frames
 from .exercises.pressing import PressingAnalyzer, is_pressing_exercise
 from .exercises.squat import SquatAnalyzer
+from .modular_lifts.catalog import is_legacy_squat
 from .manual_tracking import (
   PRESSING_FUSION_ANCHORS,
   USER_BODY_ANCHORS,
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 
 def _is_squat_variation(exercise_type: str) -> bool:
-  return exercise_type.strip().lower().endswith("squat")
+  return is_legacy_squat(exercise_type)
 
 
 def _is_supported_pressing_view(video: dict[str, Any]) -> bool:

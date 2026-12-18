@@ -4,6 +4,9 @@ import {
   type TrackingPinName,
 } from '../types/trackingSetup';
 
+import { isLegacySquat } from '../../lib/legacySquatSelection';
+export { isLegacySquat };
+
 export const EXERCISE_OPTIONS = [
   'Squat',
   'Front Squat',
@@ -39,7 +42,7 @@ const PRESSING_PIN_NAMES: readonly TrackingPinName[] = ['wrist', 'elbow', 'shoul
 
 export function supportsPinAssistedTracking(selection: VideoSetupSelection | null) {
   return Boolean(
-    selection?.exercise.endsWith('Squat')
+    isLegacySquat(selection?.exercise)
     || (selection && PRESSING_EXERCISES.has(selection.exercise))
   );
 }
@@ -49,11 +52,11 @@ export function trackingPinNames(selection: VideoSetupSelection | null): readonl
     return PRESSING_PIN_NAMES;
   }
 
-  if (selection?.angle === 'Front' && selection.exercise.endsWith('Squat')) {
+  if (selection?.angle === 'Front' && isLegacySquat(selection.exercise)) {
     return FRONT_BODY_PIN_NAMES;
   }
 
-  if (selection?.angle === 'Side' && selection.exercise.endsWith('Squat')) {
+  if (selection?.angle === 'Side' && isLegacySquat(selection.exercise)) {
     return SQUAT_PIN_NAMES;
   }
 

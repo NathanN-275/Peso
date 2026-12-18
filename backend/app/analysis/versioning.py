@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..services.config import get_settings
+from .modular_lifts.catalog import LEGACY_PRESSES
 
 
 DEPTH_DEBUG_FIELDS = (
@@ -72,8 +73,9 @@ def analysis_payload_incomplete(result_json: dict[str, Any] | None) -> bool:
 
   capabilities = result.get("analysisCapabilities") or {}
   if (
-    result.get("analysisMode") == "front_squat_tracking_v1"
-    and capabilities.get("depthAssessment") is False
+    (result.get("analysisMode") == "front_squat_tracking_v1"
+     and capabilities.get("depthAssessment") is False)
+    or (result.get("exercise") in LEGACY_PRESSES and isinstance(diagnostics.get("pressing_analysis"), dict))
   ):
     return any(
       rep.get("startTime") is None

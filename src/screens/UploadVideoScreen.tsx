@@ -52,6 +52,7 @@ import SideSquatRecordingGuide from '../components/SideSquatRecordingGuide';
 import TrackingPinSetupModal from '../components/TrackingPinSetupModal';
 import VideoSetupModal from '../components/VideoSetupModal';
 import {
+  isLegacySquat,
   supportsPinAssistedTracking,
   trackingBarbellTarget,
   trackingPinNames,
@@ -1429,12 +1430,12 @@ export default function UploadVideoScreen({
               {trackingDetailsExpanded ? (
                 <View style={styles.trackingDetails}>
                   <Text style={styles.trackingSetupDescription}>
-                    {videoSetup?.angle === 'Front' && videoSetup.exercise.endsWith('Squat')
+                    {videoSetup?.angle === 'Front' && isLegacySquat(videoSetup.exercise)
                       ? 'Place any visible left or right body pins on one clear frame. Knees and ankles come first; hips and shoulders are optional.'
                       : 'Place any visible pins on one clear frame to help the pose and barbell trackers stay locked on you.'}
                   </Text>
                   <Text style={styles.accuracyDisclaimer}>
-                    {videoSetup?.angle === 'Front' && videoSetup.exercise.endsWith('Squat')
+                    {videoSetup?.angle === 'Front' && isLegacySquat(videoSetup.exercise)
                       ? 'Automatic tracking may be less accurate when knees or ankles are obscured.'
                       : 'Automatic tracking may be less accurate when joints or the barbell are obscured.'}
                   </Text>
