@@ -15,6 +15,41 @@ EQUIPMENT_SOURCES = frozenset({"observed", "manual", "manual_barbell", "detected
 EQUIPMENT_NAMES = frozenset({"barbell", "left_dumbbell", "right_dumbbell"})
 
 
+def _valid_id(raw):
+  if type(raw) is int and 0 <= raw < 2**63:
+    return str(raw)
+  if isinstance(raw, str) and 0 < len(raw.strip()) <= 128:
+    return raw.strip()
+  return None
+
+
+def _equipment_keys(point):
+  t = point["timestamp_ms"]
+  yield ("position", t, point["x"], point["y"])
+  for label in ("detection_id", "detectionId", "track_id", "trackId"):
+    identity = _valid_id(point.get(label))
+    if identity is not None:
+      # Detection IDs can be reused in different frames; a tracker ID
+      # represents the same object across the analyzed clip.
+      yield ("detection", t, identity) if label.startswith("detection") else ("track", identity)
+
+
+def _remove_double_assignments(tracks):
+  left, right = "left_dumbbell", "right_dumbbell"
+  if left not in tracks or right not in tracks:
+    return tracks
+  collisions = ({key for p in tracks[left] for key in _equipment_keys(p)}
+                & {key for p in tracks[right] for key in _equipment_keys(p)})
+  if collisions:
+    for side in (left, right):
+      points = [p for p in tracks[side] if collisions.isdisjoint(_equipment_keys(p))]
+      if points:
+        tracks[side] = points
+      else:
+        del tracks[side]
+  return tracks
+
+
 def observed_equipment(tracks):
   out = {}
   if not isinstance(tracks, Mapping):
@@ -39,7 +74,7 @@ def observed_equipment(tracks):
         accepted.append(dict(point))
     if accepted:
       out[name] = accepted
-  return out
+  return _remove_double_assignments(out)
 
 
 def advisory_angle(frames, manual_view, *, aspect_ratio=None):
