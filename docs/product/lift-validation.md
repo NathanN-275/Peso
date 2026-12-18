@@ -37,7 +37,7 @@ Each clip: `id`, `lifter`, `consent_ref`, `view`, `conditions`, `window_ms` (two
 - **Reviewability:** ≥90% raw independent reviewer agreement on counts and on each check, prior to adjudication.
 - **Technique:** ≥90% of judgeable windows receive a definitive answer, ≥90% agreement among answered judgeable windows (at least 54), and ≥90% correct separately across **all** reference meets and cue windows (abstentions count as misses). Timestamp tolerance is inclusive ±500 ms. All unjudgeable windows must withhold. Always withholding fails just as always guessing does.
 - **Strata:** ≥90% correct counts and correctly reported or withheld checks inside every required condition bucket. All requirements pass within each **individual view and check**; pooled averages cannot rescue a failing view or check. Lower-confidence cases outside the declared camera scope still require routing/withholding integration tests.
-- These thresholds are preregistered **sample point estimates**, not lower confidence bounds or a guarantee about the population. The report includes numerators and denominators. For research reporting, include a binomial interval (and explicitly address targeted sampling); review result stratification before enabling a feature. Arbitrary mistakes within the 500 ms tolerance or outside a sampled window are not disproven by this gate. Evaluate whole-set false cue burden separately when developing feedback policy. This does not test phase routing, cross-lift regressions, camera inference, UI, or the public API by itself.
+- These thresholds are preregistered **sample point estimates**, not lower confidence bounds or a guarantee about the population. The report includes numerators and denominators. For research reporting, include a binomial interval (and explicitly address targeted sampling); review result stratification before enabling a feature. Arbitrary mistakes within the 500 ms tolerance or outside a sampled window are not disproven by this gate. Evaluate whole-set false cue burden separately when developing feedback policy. This count/technique gate does not test phase timing, cross-lift regressions, camera inference, UI, or the public API by itself. For Olympic lifts the separate phase gate below is also required.
 
 Run from `backend/` with a configured local interpreter:
 
@@ -49,3 +49,33 @@ python -B -m app.analysis.evaluation.lift_validation /private/LABELS.json /priva
 Exit **0**: this declared evidence gate passed. **1**: structurally valid but below a threshold. **2**: invalid or unreadable evidence (no decision). Output is aggregate; it does not identify individual lifters, clips or consent references. Pin the manifest/hash and prediction export alongside the release record, not in source control. Production eligibility also requires the real pipeline export for the pinned build, profile/check version comparison, local lift and regression tests, and separate sign-off. No switch is flipped by this CLI.
 
 **Existing fixtures are not release evidence.** The six pressing benchmark cases have null reference counts; side-squat pose fixtures explicitly say synthetic; the tracking annotation manifest calls the seven repository videos development/regression and the five unseen slots missing. None of those manifests establish permission or qualified feedback labels for this gate. The Python unit and command-line integration tests generate synthetic metadata in memory/temporary files to test scoring only.
+
+## Additional Olympic phase gate (v1)
+
+For Olympic releases run **both** the count/technique and phase gates. Both must pass for the exact same held-out lift, views, dataset, and analyzer build. The combined report always sets `release_authorized: false`; deployment or availability changes still need evidence review and separate sign-off.
+
+| Lift ID | Required ordered phase IDs |
+| --- | --- |
+| `clean`, `power_clean`, `hang_clean`, `squat_clean` | `pull`, `turnover`, `catch`, `recovery` |
+| `jerk` | `dip`, `drive`, `catch`, `recovery` |
+| `clean_and_jerk` | `clean_pull`, `clean_turnover`, `clean_catch`, `clean_recovery`, `jerk_dip`, `jerk_drive`, `jerk_catch`, `jerk_recovery` |
+| `snatch` | `floor_setup`, `pull`, `turnover`, `overhead_catch`, `recovery` |
+| `power_snatch` | `floor_setup`, `pull`, `turnover`, `high_overhead_catch`, `recovery` |
+| `hang_snatch` | `hang_setup`, `pull`, `turnover`, `overhead_catch`, `recovery` |
+
+Write the lift- and camera-specific reference rubric for phase boundaries before collecting predictions. Freeze one prespecified complete attempt or matched control window per clip, including deliberately partial attempts. Use source-relative integer milliseconds, not timestamps shifted after trimming. On all nine lifts the observed pull/drive and turnover must be distinguishable from the receiving position and completed recovery. For clean variants the floor versus hang start and the high versus squat catch must separately be supported by the rubric, variant-negative controls and base count gate; the current clean runtime does not emit a setup interval. No phase claim is allowed from inferred equipment alone. Keep the base protocol for independent, qualified, blinded review and consent; the phase first two reviewers must match each count clip's first two reviewers. A third blinded reviewer resolves only disputed phase labels. Freeze these files before running the pinned export.
+
+- `PHASE_LABELS.json`: `schema` (`peso.olympic-phase-validation.v1`), `count_manifest_sha256` (hash of the exact original `LABELS.json`), `phase_rule_version` (pinned rubric/analyzer phase revision token), `clips` (object for exactly the same clip IDs). Each clip holds `attempt_ms` as two increasing offsets, `reviews` as two `{reviewer, phases}` records, and `adjudication` (same shape; null unless at least one phase is disputed).
+- Each `phases` map contains every exact phase ID from the table, each with `state` (`present`, `absent`, `unjudgeable`) and `interval_ms` (null unless present, when it is the two anchored offsets inside the attempt). Phases must be chronological and non-overlapping. Zero-length points are allowed for instantaneous transitions. Use `absent` only when footage is clear enough to rule out the phase, and `unjudgeable` when the needed pose, equipment, or clip coverage is missing.
+- `PHASE_OUTPUTS.json`: `schema` as above, `phase_manifest_sha256` (canonical `digest`), exact `analyzer_version`, exact `phase_rule_version`, and `results` (clip ID to phase map). Predictions use `present`, `absent`, or `withhold`; withhold if evidence doesn't support an explicit label, not merely if no complete rep was returned. Export one attempt using only the preselected window, not whichever predicted interval is closest to ground truth. An adapter must not quietly discard conflicting calls or infer absence from omission.
+- For a present phase, both anchors must be within **±250 ms inclusive**, and non-instantaneous intervals must have **intersection over union ≥50%**. For a point transition, the two anchors alone are compared. Raw reviewer agreement uses the same matching rule. Wrong, missing/withheld, or late calls on visible examples are misses.
+- Per view and phase: at least 30 present (≥90% right), 20 absent (≥90%), and 20 unjudgeable (100% withholding); ≥90% independent reviewer agreement (≥100 paired labels); ≥90% reporting coverage across at least 50 visible examples. The base clear, pose-occluded and equipment-occluded sample floors also apply per phase with ≥90% correct assessment or correct withholding. Do not inflate accuracy by counting absent/control clips as correctly timed intervals. These are prespecified sample thresholds, not population guarantees. A failed phase or view cannot be rescued by pooling phases or camera views.
+
+```sh
+python -B -m pytest -s -p no:cacheprovider tests/test_olympic_phase_validation.py
+python -B -m app.analysis.evaluation.olympic_phase_validation \
+  /private/LABELS.json /private/OUTPUTS.json \
+  /private/PHASE_LABELS.json /private/PHASE_OUTPUTS.json
+```
+
+Exit 0 indicates both evidence gates passed, 1 means at least one missed a threshold, and 2 means invalid/unreadable evidence; none changes feature availability. There is no real held-out, reviewer-labeled Olympic phase corpus or phase export shipped in this branch; all local phase tests are synthetic contract tests.
