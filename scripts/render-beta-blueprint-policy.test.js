@@ -157,7 +157,7 @@ test('beta validation runs Blueprint, policy, runtime, and peso-staging migratio
   assert.match(workflow, /RENDER_API_KEY: \$\{\{ secrets\.RENDER_API_KEY \}\}/);
   assert.match(workflow, /npm run test:policy/);
   assert.match(workflow, /npm run typecheck/);
-  assert.match(workflow, /python -m unittest discover -s tests/);
+  assert.match(workflow, /python -m pytest tests/);
   assert.match(workflow, /docker build --pull/);
   assert.match(workflow, /verify_container_runtime\.sh/);
   assert.match(workflow, /node scripts\/student-environment\.js --database-only/);
