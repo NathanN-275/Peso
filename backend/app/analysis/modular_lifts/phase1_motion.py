@@ -4,7 +4,7 @@ from math import acos, degrees, hypot, isfinite
 MAX_GAP_MS = 500
 MIN_CYCLE_MS = 350
 MIN_VIS = 0.65
-OBSERVED_SOURCES = {"observed", "detector", "manual", "manual_pin", "visual", "visual_detection"}
+OBSERVED_SOURCES = {"observed", "detector", "manual", "manual_barbell", "detected"}
 
 
 def number(x):
