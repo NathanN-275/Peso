@@ -1,0 +1,57 @@
+"""Offline entry-point and boundary tests for sumo_deadlift."""
+import pytest
+from app.analysis.modular_lifts.rules.sumo_deadlift import RULE, analyze
+from hinge_examples import bar, checks_by_id, clip, occlude
+
+
+def test_entry_point_with_evidence_and_without_equipment():
+    frames = clip()
+    assert RULE["slug"] == "sumo_deadlift"
+    result = analyze(frames)
+    assert len(result["reps"]) == 1
+    rep = result["reps"][0]
+    assert rep["start_ms"] < rep["end_ms"]
+    assert [p["name"] for p in rep["phases"]] == ["low_setup", "ascent", "standing_finish"]
+    assert all(rep["start_ms"] <= p["start_ms"] <= p["end_ms"] <= rep["end_ms"]
+               for p in rep["phases"])
+    checks = checks_by_id(result)
+    assert set(checks) == {"bar_path", "hip_hinge", "torso_position", "lockout"}
+    assert checks["bar_path"]["confidence"] == "unreliable"
+    assert checks["bar_path"]["timestamp_ms"] is None
+    for key in ("hip_hinge", "torso_position", "lockout"):
+        assert checks[key]["confidence"] == "limited"
+        assert rep["start_ms"] <= checks[key]["timestamp_ms"] <= rep["end_ms"]
+    with_bar = analyze(frames, equipment=bar(frames))
+    assert with_bar["reps"] == result["reps"]
+    assert checks_by_id(with_bar)["bar_path"]["confidence"] == "limited"
+
+
+@pytest.mark.parametrize("view", ["front", "diagonal", "unknown"])
+def test_unsupported_view_withholds_independently(view):
+    result = analyze(clip(), view=view)
+    assert not result["reps"]
+    assert all(c["confidence"] == "unreliable" for c in result["checks"])
+
+
+def test_occluded_cycle_is_not_bridged():
+    assert not analyze(occlude(clip()))["reps"]
+
+
+def test_low_confidence_bar_does_not_suppress_body_analysis():
+    frames = clip()
+    checks = checks_by_id(analyze(frames, equipment=bar(frames, confidence=.1)))
+    assert checks["bar_path"]["confidence"] == "unreliable"
+    assert checks["hip_hinge"]["confidence"] == "limited"
+
+
+def test_side_view_does_not_claim_stance_width():
+    checks = checks_by_id(analyze(clip()))
+    assert "cannot assess stance width" in checks["hip_hinge"]["message"]
+
+
+def test_manual_bar_measurement_but_not_pose_proxy():
+    frames = clip()
+    for source, confidence in (("manual_barbell", "limited"), ("wrist_proxy", "unreliable")):
+        check = checks_by_id(analyze(frames, equipment=bar(frames, source)))["bar_path"]
+        assert check["confidence"] == confidence
+
