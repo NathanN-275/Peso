@@ -79,10 +79,13 @@ def healthcheck() -> dict[str, str]:
   return {"status": "ok"}
 
 
-@app.get("/health/ready")
-def readinesscheck() -> dict[str, str]:
+def _require_readiness(*, private_startup: bool = False) -> None:
   try:
-    AnalysisJobRepository().check_readiness()
+    repository = AnalysisJobRepository()
+    if private_startup:
+      repository.check_readiness(require_closed_upload_admission=True)
+    else:
+      repository.check_readiness()
   except Exception as error:
     logging.exception("Analysis queue readiness check failed.")
     raise HTTPException(
@@ -90,6 +93,10 @@ def readinesscheck() -> dict[str, str]:
       detail="Analysis queue schema is not ready.",
     ) from error
 
+
+@app.get("/health/ready")
+def readinesscheck() -> dict[str, str]:
+  _require_readiness()
   return {"status": "ready"}
 
 
@@ -100,9 +107,10 @@ def create_private_api() -> FastAPI:
     or settings.runtime_profile != "web-mvp"
     or settings.supabase_url != SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"]
     or settings.private_media_enabled
+    or settings.upload_reservations_enabled is not False
   ):
-    raise RuntimeError("Private API requires the production web profile with private media disabled.")
-  readinesscheck()
+    raise RuntimeError("Private API requires the production web profile with private media and uploads disabled.")
+  _require_readiness(private_startup=True)
   return app
 
 

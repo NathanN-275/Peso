@@ -39,8 +39,9 @@ services:
         value: "72"
       - key: VIDEO_BUCKET
         value: videos
+      # Reject new reservations and upload content. Close DB admission separately.
       - key: UPLOAD_RESERVATIONS_ENABLED
-        value: "true"
+        value: "false"
       - key: UPLOAD_STORAGE_PROVIDER
         value: supabase
       - key: MAX_USER_IN_PROGRESS_VIDEOS

@@ -21,8 +21,8 @@ class AnalysisJobRepository:
   def __init__(self) -> None:
     self.client = get_supabase_admin_client()
 
-  def check_readiness(self) -> None:
-    """Fail when the deployed queue schema is older than this API contract."""
+  def check_readiness(self, *, require_closed_upload_admission: bool = False) -> None:
+    """Check queue schema, and the durable upload gate for private startup."""
     self.client.table("video_deletion_outbox").select("video_id,user_id,storage_paths,archive_paths,export_prefixes,delete_metadata").limit(1).execute()
     self.client.table("saved_lift_deletion_receipts").select("video_id,user_id,created_at,completed_at").limit(1).execute()
     (
@@ -31,9 +31,14 @@ class AnalysisJobRepository:
       .limit(1)
       .execute()
     )
-    if get_settings().upload_reservations_enabled:
+    if require_closed_upload_admission or get_settings().upload_reservations_enabled:
       self.client.table("upload_reservations").select("id,state,validation_owner,cleanup_confirmed_at").limit(1).execute()
-      self.client.table("upload_admission_control").select("id,enabled").eq("id", 1).single().execute()
+      admission = self.client.table("upload_admission_control").select("id,enabled").eq("id", 1).single().execute()
+      if require_closed_upload_admission:
+        row = admission.data
+        if (not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] != 1
+            or row.get("enabled") is not False):
+          raise RuntimeError("Private API requires the durable upload admission gate to be closed.")
 
   def enqueue(self, video_id: str, *, allow_completed: bool = False) -> dict[str, Any]:
     settings = get_settings()

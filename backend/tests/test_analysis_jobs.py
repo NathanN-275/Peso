@@ -38,6 +38,44 @@ class AnalysisJobRepositoryTest(unittest.TestCase):
     self.assertIn("failure_class", selected_columns)
     client.table.return_value.select.return_value.limit.assert_any_call(1)
 
+  def test_private_readiness_checks_both_upload_tables_without_writes(self) -> None:
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value.single.return_value
+    query.execute.return_value.data = {"id": 1, "enabled": False}
+    with patch("app.services.analysis_job_repository.get_supabase_admin_client", return_value=client):
+      AnalysisJobRepository().check_readiness(require_closed_upload_admission=True)
+    self.assertEqual([call.args[0] for call in client.table.call_args_list][-2:],
+                     ["upload_reservations", "upload_admission_control"])
+    client.table.return_value.select.return_value.eq.assert_called_once_with("id", 1)
+    client.rpc.assert_not_called()
+
+  def test_ordinary_readiness_does_not_require_closed_admission(self) -> None:
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
+      "id": 1, "enabled": True,
+    }
+    with patch("app.services.analysis_job_repository.get_supabase_admin_client", return_value=client), patch(
+      "app.services.analysis_job_repository.get_settings", return_value=MagicMock(upload_reservations_enabled=True),
+    ):
+      AnalysisJobRepository().check_readiness()
+    client.table.assert_any_call("upload_admission_control")
+    client.rpc.assert_not_called()
+
+  def test_private_readiness_rejects_open_missing_or_invalid_upload_control(self) -> None:
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value.single.return_value
+    with patch("app.services.analysis_job_repository.get_supabase_admin_client", return_value=client):
+      repository = AnalysisJobRepository()
+      for row in (None, {"id": 1}, {"id": 1, "enabled": True}, {"id": 1, "enabled": 0},
+                  {"id": True, "enabled": False}, {"id": 2, "enabled": False}):
+        query.execute.return_value.data = row
+        with self.subTest(row=row), self.assertRaisesRegex(RuntimeError, "admission gate"):
+          repository.check_readiness(require_closed_upload_admission=True)
+      query.execute.side_effect = RuntimeError("admission read unavailable")
+      with self.assertRaisesRegex(RuntimeError, "admission read unavailable"):
+        repository.check_readiness(require_closed_upload_admission=True)
+    client.rpc.assert_not_called()
+
   def test_readiness_fails_closed_when_extended_cleanup_columns_are_missing(self) -> None:
     client = MagicMock()
     client.table.return_value.select.return_value.limit.return_value.execute.side_effect = RuntimeError('missing archive_paths')

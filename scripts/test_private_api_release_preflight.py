@@ -102,15 +102,16 @@ class Preflight(unittest.TestCase):
       preflight.verify_readback(REPO, sample)
 
   def test_upload_admission_and_independent_blueprint_review_must_be_explicit(self):
-    for key in ("upload_admission_open", "blueprint_structure_reviewed"):
+    for key in ("upload_reservations_enabled", "upload_admission_open", "blueprint_structure_reviewed"):
       sample = evidence()
       del sample["readback"]["controls"][key]
       with self.assertRaises(preflight.Blocked):
         preflight.verify_readback(REPO, sample)
-    sample = evidence()
-    sample["readback"]["controls"]["upload_admission_open"] = True
-    with self.assertRaisesRegex(preflight.Blocked, "controls"):
-      preflight.verify_readback(REPO, sample)
+    for key in ("upload_reservations_enabled", "upload_admission_open"):
+      sample = evidence()
+      sample["readback"]["controls"][key] = True
+      with self.subTest(key=key), self.assertRaisesRegex(preflight.Blocked, "controls"):
+        preflight.verify_readback(REPO, sample)
 
   def test_matching_readback_is_not_approval(self):
     output = preflight.verify_readback(REPO, evidence())
@@ -181,6 +182,10 @@ class Preflight(unittest.TestCase):
 
 
 class GitBoundary(unittest.TestCase):
+  def test_reviewed_blueprint_pin_matches_the_source_file(self):
+    self.assertEqual(hashlib.sha256((REPO / preflight.BLUEPRINT).read_bytes()).hexdigest(),
+                     preflight.REVIEWED_BLUEPRINT_SHA256)
+
   def test_git_blocks_network_lazy_fetch_and_override(self):
     with patch.dict(preflight.os.environ, {"GIT_DIR": "other"}):
       with patch.object(preflight.subprocess, "run",
