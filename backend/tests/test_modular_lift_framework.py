@@ -39,6 +39,44 @@ class FrameworkTests(unittest.TestCase):
       {**pt, "source": "pose_wrist_proxy"},{**pt,"confidence": .2},{**pt,"x": float("nan")}]}),
       {"left_dumbbell":[pt]})
 
+  def test_exact_copied_observation_never_counts_as_two_dumbbells(self):
+    pt = {"x": .5, "y": .4, "confidence": .8, "timestamp_ms":20, "source":"observed"}
+    left = [pt, {**pt, "timestamp_ms":40, "y":.5}]
+    right = [{**p, "source":"detected", "confidence":.9} for p in left]
+    self.assertEqual(observed_equipment({"left_dumbbell":left, "right_dumbbell":right}), {})
+    self.assertEqual(observed_equipment({"left_dumbbell":left, "right_dumbbell":right[1:]}),
+                     {"left_dumbbell":[pt]})
+
+  def test_conflicting_detection_id_is_unusable_at_its_timestamp(self):
+    pt = {"x": .4, "y": .4, "confidence": .8, "timestamp_ms":20, "source":"detected"}
+    left = [{**pt, "detection_id":"1"}]
+    right = [{**pt, "x":.6, "detectionId":1}, {**pt, "x":.6,"timestamp_ms":40, "detectionId":"1"}]
+    self.assertEqual(observed_equipment({"left_dumbbell":left, "right_dumbbell":right}),
+                     {"right_dumbbell":[right[1]]})
+
+  def test_conflicting_tracker_id_is_unusable_across_the_clip(self):
+    pt = {"x": .4, "y": .4, "confidence": .8, "timestamp_ms":20, "source":"detected"}
+    left = [{**pt, "track_id":"object-1"}]
+    right = [{**pt, "x":.6,"timestamp_ms":40,"trackId":"object-1"}]
+    self.assertEqual(observed_equipment({"left_dumbbell":left, "right_dumbbell":right}), {})
+
+  def test_runner_receives_only_unilateral_or_independent_observations(self):
+    pt = {"x": .4, "y": .4, "confidence": .8, "timestamp_ms":20, "source":"observed"}
+    left = [pt]
+    right = [{**pt,"x":.6}]
+    seen = []
+    def run(frames, *, view, equipment):
+      seen.append(equipment)
+      return {"checks":[], "reps":[]}
+    rule = SimpleNamespace(RULE={"slug":"dumbbell_bench_press","version":"1","family":"press"}, analyze=run)
+    with patch("app.analysis.modular_lifts.runner.import_module", return_value=rule):
+      for equipment in ({"left_dumbbell":left,"right_dumbbell":[dict(pt)]},
+                        {"left_dumbbell":left},
+                        {"left_dumbbell":left,"right_dumbbell":right}):
+        analyze_experimental("dumbbell bench press", [], equipment=equipment)
+    self.assertEqual(seen, [{}, {"left_dumbbell":left},
+                            {"left_dumbbell":left,"right_dumbbell":right}])
+
   def test_local_dispatch_loads_rule_and_filters_equipment(self):
     seen = {}
     def run(frames, *, view, equipment):
