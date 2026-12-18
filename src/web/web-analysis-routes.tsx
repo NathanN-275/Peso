@@ -1,5 +1,5 @@
 import type * as ImagePicker from 'expo-image-picker';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, startTransition, Suspense, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { useAuth } from '../../context/AuthContext';
@@ -61,9 +61,12 @@ export function WebUploadRoute() {
         onRecordVideoPress={() => navigate('/record')}
         onAnalysisQueued={(activity) => {
           recordQueued(activity);
-          setPendingRecordedAsset(null);
-          setPendingVideoSetup(null);
-          navigate(`/queued/${activity.videoId}`, { replace: true });
+          // Clear the draft with navigation so the upload guard can't redirect to setup first.
+          startTransition(() => {
+            setPendingRecordedAsset(null);
+            setPendingVideoSetup(null);
+            navigate(`/queued/${activity.videoId}`, { replace: true });
+          });
         }}
       />
     </Suspense>

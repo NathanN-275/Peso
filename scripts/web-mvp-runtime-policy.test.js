@@ -14,16 +14,17 @@ test('MVP image retains the complete verified media build while excluding the Az
   const mvp = read('Dockerfile.mvp');
   const normalized = mvp.replace('COPY backend/requirements-mvp.txt ./requirements.txt', 'COPY backend/requirements.txt ./requirements.txt')
     .replace('ENV PESO_RUNTIME_PROFILE=web-mvp \\\n    PYTHONDONTWRITEBYTECODE=1', 'ENV PYTHONDONTWRITEBYTECODE=1');
-  assert.equal(normalized, read('Dockerfile'));
+  const userBlock = "# Only the private API needs Render's group-readable runtime secret files.\n# An explicit GID in USER disables supplementary groups. Keep the default\n# unchanged and allow only the two non-root identities below.\nARG PESO_MVP_USER=10001:10001\nRUN case \"$PESO_MVP_USER\" in \\\n      10001:10001) ;; \\\n      10001) addgroup -g 1000 renderfiles && addgroup peso renderfiles ;; \\\n      *) exit 1 ;; \\\n    esac\nUSER ${PESO_MVP_USER}";
+  assert.ok(normalized.includes(userBlock));
+  assert.equal(normalized.replace(userBlock, 'USER 10001:10001'), read('Dockerfile'));
   assert.match(read('Dockerfile.mvp.dockerignore'), /^\*\*$/m);
   assert.match(read('Dockerfile.mvp.dockerignore'), /^!backend\/requirements-mvp\.txt$/m);
   assert.match(read('Dockerfile.mvp.dockerignore'), /^backend\/app\/services\/azure_blob_storage\.py$/m);
 });
 
-test('both public Render services select the Azure-free MVP image and Supabase provider', () => {
-  const blocks = read('render-public-beta.yaml').split(/  - type: /).slice(1);
-  assert.equal(blocks.length, 2);
-  for (const block of blocks) {
+test('both production Blueprints select the Azure-free MVP image and Supabase provider', () => {
+  for (const file of ['render-public-beta.yaml', 'render-public-beta-worker.yaml']) {
+    const block = read(file);
     assert.match(block, /dockerfilePath: \.\/Dockerfile\.mvp\n/);
     assert.match(block, /PESO_RUNTIME_PROFILE\n\s+value: web-mvp/);
     assert.match(block, /UPLOAD_STORAGE_PROVIDER\n\s+value: supabase/);

@@ -5,6 +5,7 @@ on:
     paths:
       - render-beta.yaml
       - render-public-beta.yaml
+      - render-public-beta-worker.yaml
       - render-public-beta-staging.yaml
       - Dockerfile
       - Dockerfile.mvp
@@ -101,6 +102,7 @@ jobs:
           : "${RENDER_WORKSPACE_ID:?Configure the non-production Render workspace ID as a repository variable.}"
           render blueprints validate render-beta.yaml --workspace "$RENDER_WORKSPACE_ID"
           render blueprints validate render-public-beta.yaml --workspace "$RENDER_WORKSPACE_ID"
+          render blueprints validate render-public-beta-worker.yaml --workspace "$RENDER_WORKSPACE_ID"
           render blueprints validate render-public-beta-staging.yaml --workspace "$RENDER_WORKSPACE_ID"
 
       - name: Run policy and release-environment tests
@@ -124,6 +126,8 @@ jobs:
 
       - name: Run offline Docker runtime checks
         run: ./scripts/verify_container_runtime.sh peso-render-beta:${{ github.sha }}
+      - name: Verify private certificate access and default image isolation
+        run: bash scripts/check_render_tls_access.sh peso-render-beta:${{ github.sha }}
 
   migration-preview:
     if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/combined-public-beta')
