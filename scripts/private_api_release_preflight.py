@@ -25,10 +25,10 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "peso.private-api-release.v1"
+SCHEMA = "peso.private-api-release.v2"
 BLUEPRINT = "render-public-beta.yaml"
-# 3fde3b4a: one private Render service (pserv); no worker or public web service.
-REVIEWED_BLUEPRINT_SHA256 = "ecc678e59d5b16cb71473c1e2661bbc146c0ebaa9e8edcb311f0698133670e27"
+# One private Render service (pserv), with upload reservations off.
+REVIEWED_BLUEPRINT_SHA256 = "565a1803ac599e51117991dd38409dc350038024265e9386796fc7d085df1cf8"
 ARTIFACTS = ("Dockerfile.mvp", BLUEPRINT, "config/web-mvp-migrations.json")
 CONTROLS = {
   "api_ready": True,
@@ -37,7 +37,8 @@ CONTROLS = {
   "blueprint_structure_reviewed": True,
   "signup_enabled": False,
   "private_media_enabled": False,
-  "upload_admission_open": False,
+  "upload_reservations_enabled": False,  # Effective API environment.
+  "upload_admission_open": False,  # Independent persisted database state.
   "analysis_worker_active": False,
   "web_published_by_release": False,
   "migrations_applied_by_release": False,

@@ -164,11 +164,17 @@ pair suspended, signup and private media off, and new uploads closed.
    `render-public-beta.yaml` for the API. Reject any saved plan that
    includes a worker, public endpoint or unrelated change. Verify TLS
    certificate and key delivery to the non-root runtime before provisioning.
+   Run the private API only after accepted uploads have drained. Its
+   `UPLOAD_RESERVATIONS_ENABLED=false` blocks new reservations and upload
+   content, but it does not close the database gate or block all finalizers.
+   Verify the persisted gate is closed before deploying; startup checks the
+   upload tables and requires that row to be closed even when the flag is off.
 2. Verify the deployed commit and a trusted HTTPS connection from the
    approved browser. Check CORS and ongoing `/health/ready` responses.
    Confirm denial from an unauthorized device and off the private network.
-   Verify upload admission is disabled separately. A successful readiness
-   check only establishes that the admission row can be read.
+   Verify the effective upload flag and persisted admission are both off
+   separately. A successful ongoing `/health/ready` probe is not evidence of
+   either upload control and does not probe the upload tables when the flag is off.
 3. Once those checks pass, use a separate Blueprint pointing to
    `render-public-beta-worker.yaml` at the same reviewed commit. Expect
    exactly one analysis worker and no API changes. If the source moved,

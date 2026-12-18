@@ -62,11 +62,12 @@ class HealthRoutesTest(unittest.TestCase):
   runtime_profile="web-mvp",
   supabase_url=SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"],
   private_media_enabled=False,
+  upload_reservations_enabled=False,
 )
 class PrivateApiStartupTest(unittest.TestCase):
   def test_checks_schema_before_returning_app(self, settings, repo) -> None:
     self.assertIs(main.create_private_api(), main.app)
-    repo.return_value.check_readiness.assert_called_once_with()
+    repo.return_value.check_readiness.assert_called_once_with(require_closed_upload_admission=True)
 
   def test_missing_schema_prevents_startup(self, settings, repo) -> None:
     from fastapi import HTTPException
@@ -81,6 +82,7 @@ class PrivateApiStartupTest(unittest.TestCase):
       ("runtime_profile", "legacy"),
       ("supabase_url", SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["student"]),
       ("private_media_enabled", True),
+      ("upload_reservations_enabled", True),
     ):
       with self.subTest(setting=key), patch.object(settings, key, value), self.assertRaises(RuntimeError):
         main.create_private_api()
