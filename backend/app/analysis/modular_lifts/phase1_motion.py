@@ -15,7 +15,8 @@ def point(frame, side, name):
     p = frame.get("landmarks", {}).get(f"{side}_{name}")
     if not isinstance(p, dict) or not all(number(p.get(k)) for k in ("x", "y", "visibility")):
         return None
-    if (not MIN_VIS <= p["visibility"] <= 1 or p.get("visual_only")
+    if (not MIN_VIS <= p["visibility"] <= 1 or not 0 <= p["x"] <= 1 or not 0 <= p["y"] <= 1
+            or p.get("visual_only")
             or p.get("chain_valid") is False or p.get("tracking_state") in {"uncertain", "estimated"}
             or p.get("accepted_source") in {"gap", "predicted"}):
         return None
@@ -47,7 +48,11 @@ def signal(frame, side, family, posture):
     if scale < 0.0004 or wr[1] > sh[1] + 0.06:
         return None
     # A projected motion discriminator, never a measured anatomical angle.
-    return degrees(acos(max(-1, min(1, (a[0]*b[0] + a[1]*b[1])/scale))))
+    extension = degrees(acos(max(-1, min(1, (a[0]*b[0] + a[1]*b[1])/scale))))
+    if posture == "upright" and extension >= 150 and sh[1] - wr[1] < .45 * dy:
+        # A straight elbow at shoulder level is a sideways reach, not an overhead phase.
+        return None
+    return extension
 
 
 def check(name, quality, message, t):
