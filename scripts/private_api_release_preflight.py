@@ -1,5 +1,6 @@
 """Offline Peso private API release planner and readback comparator.
 
+`inspect-source` reviews committed inputs without requiring or simulating service IDs.
 `plan` emits {plan, plan_sha256}. `verify` reads one JSON object on stdin:
 {plan, plan_sha256, readback}. Readback is a sanitized local operator record,
 not a provider response authenticated by this script. This tool makes no
@@ -25,13 +26,18 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "peso.private-api-release.v2"
+SCHEMA = "peso.private-api-release.v3"
 BLUEPRINT = "render-public-beta.yaml"
 # One private Render service (pserv), with upload reservations off.
-REVIEWED_BLUEPRINT_SHA256 = "565a1803ac599e51117991dd38409dc350038024265e9386796fc7d085df1cf8"
+REVIEWED_BLUEPRINT_SHA256 = "f250513664b157014181431006d102d1e39832735c0b610dc4dca99936f8cd04"
 ARTIFACTS = ("Dockerfile.mvp", BLUEPRINT, "config/web-mvp-migrations.json")
 CONTROLS = {
   "api_ready": True,
+  "region_virginia_verified": True,
+  "public_endpoint_present": False,
+  "private_tls_verified": True,
+  "unauthorized_device_denied": True,
+  "analysis_intake_enabled": False,
   "api_auto_deploy_enabled": False,
   "blueprint_auto_sync_enabled": False,
   "blueprint_structure_reviewed": True,
@@ -43,6 +49,7 @@ CONTROLS = {
   "web_published_by_release": False,
   "migrations_applied_by_release": False,
   "migration_compatibility_reviewed": True,
+  "rollback_health_and_compatibility_verified": True,
 }
 APPROVALS = ("api_deployment", "database_migrations", "worker_activation", "web_publish")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -100,16 +107,10 @@ def verify_commit(repo, sha):
   require(git(repo, "cat-file", "-t", sha).strip() == b"commit", "Expected a commit object.")
 
 
-def plan_release(repo, *, candidate_sha, reviewed_main_sha, api_service_id, rollback_service_id,
-                 rollback_deploy_id, rollback_sha):
-  for sha in (candidate_sha, reviewed_main_sha, rollback_sha):
-    require(match(sha, SHA), "A full lowercase commit SHA is required.")
+def inspect_source(repo, *, candidate_sha, reviewed_main_sha):
+  require(match(candidate_sha, SHA) and match(reviewed_main_sha, SHA), "A full lowercase commit SHA is required.")
   require(candidate_sha == reviewed_main_sha, "Candidate must equal the exact reviewed main commit.")
-  require(all(match(val, SERVICE) for val in (api_service_id, rollback_service_id)),
-          "Exact Render API and rollback service IDs are required.")
-  require(match(rollback_deploy_id, DEPLOY), "A known-good Render rollback deployment ID is required.")
   verify_commit(repo, candidate_sha)
-  verify_commit(repo, rollback_sha)
   provenance = {}
   for name in ARTIFACTS:
     entry = git(repo, "ls-tree", candidate_sha, "--", name)
@@ -118,12 +119,26 @@ def plan_release(repo, *, candidate_sha, reviewed_main_sha, api_service_id, roll
     provenance[name] = hashlib.sha256(git(repo, "cat-file", "blob", f"{candidate_sha}:{name}")).hexdigest()
   require(provenance[BLUEPRINT] == REVIEWED_BLUEPRINT_SHA256,
           "Blueprint differs from the reviewed private API-only design; require fresh structural review.")
+  return {"operation": "local_source_review_only", "candidate_sha": candidate_sha,
+          "artifact_sha256": provenance, "approval_granted": False}
+
+
+def plan_release(repo, *, candidate_sha, reviewed_main_sha, api_service_id, rollback_service_id,
+                 rollback_deploy_id, rollback_sha):
+  for sha in (candidate_sha, reviewed_main_sha, rollback_sha):
+    require(match(sha, SHA), "A full lowercase commit SHA is required.")
+  require(candidate_sha == reviewed_main_sha, "Candidate must equal the exact reviewed main commit.")
+  require(all(match(val, SERVICE) for val in (api_service_id, rollback_service_id)),
+          "Exact Render API and rollback service IDs are required.")
+  require(match(rollback_deploy_id, DEPLOY), "A known-good Render rollback deployment ID is required.")
+  source = inspect_source(repo, candidate_sha=candidate_sha, reviewed_main_sha=reviewed_main_sha)
+  verify_commit(repo, rollback_sha)
   return {
     "schema": SCHEMA,
     "operation": "local_evidence_only",
     "candidate_sha": candidate_sha,
     "reviewed_main_sha": reviewed_main_sha,
-    "artifact_sha256": provenance,
+    "artifact_sha256": source["artifact_sha256"],
     "target": {"provider": "render", "environment": "production", "service_type": "pserv",
                "service_id": api_service_id},
     "rollback": {"service_id": rollback_service_id, "deployment_id": rollback_deploy_id, "source_sha": rollback_sha},
@@ -177,6 +192,9 @@ def nonfinite(_):
 def main(argv=None, *, repo=ROOT, stream=None):
   parser = argparse.ArgumentParser(description=__doc__)
   sub = parser.add_subparsers(dest="command", required=True)
+  inspect = sub.add_parser("inspect-source", help="Review source only, without hosted identities or a plan.")
+  for key in ("candidate-sha", "reviewed-main-sha"):
+    inspect.add_argument("--" + key, required=True)
   plan = sub.add_parser("plan", help="Hash committed release inputs and record an API-only plan.")
   for key in ("candidate_sha", "reviewed_main_sha", "api_service_id", "rollback_service_id",
               "rollback_deploy_id", "rollback_sha"):
@@ -186,7 +204,9 @@ def main(argv=None, *, repo=ROOT, stream=None):
   command = opts.pop("command")
 
   try:
-    if command == "plan":
+    if command == "inspect-source":
+      report = inspect_source(repo, **opts)
+    elif command == "plan":
       plan = plan_release(repo, **opts)
       report = {"plan": plan, "plan_sha256": digest(plan)}
     else:

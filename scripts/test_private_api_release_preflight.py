@@ -53,6 +53,17 @@ class Preflight(unittest.TestCase):
     pin.start()
     self.addCleanup(pin.stop)
 
+  def test_preprovisioning_source_review_cannot_satisfy_planner_or_verifier(self):
+    source = preflight.inspect_source(REPO, candidate_sha=CANDIDATE, reviewed_main_sha=CANDIDATE)
+    self.assertEqual(set(source), {"operation", "candidate_sha", "artifact_sha256", "approval_granted"})
+    self.assertIs(source["approval_granted"], False)
+    self.assertEqual(source["operation"], "local_source_review_only")
+    for field in ("api_service_id", "rollback_service_id", "rollback_deploy_id", "rollback_sha"):
+      with self.subTest(field=field), self.assertRaises(preflight.Blocked):
+        preflight.plan_release(REPO, **{**plan_args(), field: ""})
+    with self.assertRaises(preflight.Blocked):
+      preflight.verify_readback(REPO, source)
+
   def test_only_local_git_state_and_exact_committed_bytes_are_used(self):
     args = plan_args()
     first = preflight.plan_release(REPO, **args)

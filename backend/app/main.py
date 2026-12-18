@@ -106,10 +106,11 @@ def create_private_api() -> FastAPI:
     settings.backend_env != "production"
     or settings.runtime_profile != "web-mvp"
     or settings.supabase_url != SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"]
+    or settings.analysis_intake_enabled is not False
     or settings.private_media_enabled
     or settings.upload_reservations_enabled is not False
   ):
-    raise RuntimeError("Private API requires the production web profile with private media and uploads disabled.")
+    raise RuntimeError("Private API requires the production web profile with private media, uploads and analysis intake disabled.")
   _require_readiness(private_startup=True)
   return app
 

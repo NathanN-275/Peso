@@ -63,6 +63,7 @@ class HealthRoutesTest(unittest.TestCase):
   supabase_url=SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"],
   private_media_enabled=False,
   upload_reservations_enabled=False,
+  analysis_intake_enabled=False,
 )
 class PrivateApiStartupTest(unittest.TestCase):
   def test_checks_schema_before_returning_app(self, settings, repo) -> None:
@@ -83,6 +84,7 @@ class PrivateApiStartupTest(unittest.TestCase):
       ("supabase_url", SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["student"]),
       ("private_media_enabled", True),
       ("upload_reservations_enabled", True),
+      ("analysis_intake_enabled", True),
     ):
       with self.subTest(setting=key), patch.object(settings, key, value), self.assertRaises(RuntimeError):
         main.create_private_api()
