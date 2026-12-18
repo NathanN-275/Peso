@@ -286,37 +286,51 @@ class DownloadTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.url = f"https://download.db-ip.com/free/dbip-country-lite-{RELEASE}.csv.gz"
 
-    def response(self, data, url=None):
-        response = mock.MagicMock()
-        response.__enter__.return_value = response
-        response.url = self.url if url is None else url
-        response.read.return_value = data
-        return response
+    def curl(self, data, *, status=b"200", exit_code=0, version=b"curl 8.4.0"):
+        def run(args, **options):
+            if args == ["curl", "--disable", "--version"]:
+                return types.SimpleNamespace(stdout=version)
+            Path(args[args.index("--output") + 1]).write_bytes(data)
+            return types.SimpleNamespace(stdout=status, returncode=exit_code)
+        return mock.patch.object(refresh.subprocess, "run", side_effect=run)
 
     def test_only_official_release_url_and_bounded_download_are_used(self):
-        response = self.response(b"1234")
-        with mock.patch.object(refresh, "urlopen", return_value=response) as fetch:
-            with mock.patch.object(refresh, "MAX_COMPRESSED_BYTES", 4):
-                self.assertEqual(refresh.download(RELEASE), b"1234")
-        fetch.assert_called_once_with(self.url, timeout=45)
-        response.read.assert_called_once_with(5)
+        with self.curl(b"1234") as run, mock.patch.object(refresh, "MAX_COMPRESSED_BYTES", 4):
+            self.assertEqual(refresh.download(RELEASE), b"1234")
+        self.assertEqual(run.call_count, 2)
+        args = run.call_args.args[0]
+        self.assertEqual(args[:4], ["curl", "--disable", "--proto", "=https"])
+        self.assertEqual(args[-1], self.url)
+        self.assertEqual(args[args.index("--max-filesize") + 1], "4")
+        self.assertEqual(args[args.index("--max-time") + 1], "45")
+        self.assertNotIn("--location", args)
+        self.assertFalse(Path(args[args.index("--output") + 1]).exists())
 
-    def test_redirect_and_oversized_downloads_are_rejected(self):
-        redirected = self.response(b"fixture", url="https://unreviewed.example/file.gz")
-        with mock.patch.object(refresh, "urlopen", return_value=redirected):
-            with self.assertRaisesRegex(ValueError, "redirect"):
+    def test_redirect_and_error_responses_are_rejected(self):
+        for status, exit_code in ((b"302", 0), (b"403", 22), (b"404", 22), (b"200", 28)):
+            with self.subTest(status=status, exit_code=exit_code), self.curl(
+                b"fixture", status=status, exit_code=exit_code,
+            ), self.assertRaisesRegex(ValueError, "download failed"):
                 refresh.download(RELEASE)
-        redirected.read.assert_not_called()
-        response = self.response(b"12345")
-        with mock.patch.object(refresh, "urlopen", return_value=response):
-            with mock.patch.object(refresh, "MAX_COMPRESSED_BYTES", 4):
-                with self.assertRaisesRegex(ValueError, "too large"):
-                    refresh.download(RELEASE)
-        response.read.assert_called_once_with(5)
+
+    def test_download_checks_both_transfer_and_file_size(self):
+        for data, exit_code in ((b"", 63), (b"12345", 0)):
+            with self.subTest(exit_code=exit_code), self.curl(data, exit_code=exit_code), \
+                    mock.patch.object(refresh, "MAX_COMPRESSED_BYTES", 4), \
+                    self.assertRaisesRegex(ValueError, "too large"):
+                refresh.download(RELEASE)
+
+    def test_old_curl_never_transfers_a_file(self):
+        with self.curl(b"", version=b"curl 8.3.0") as run:
+            with self.assertRaisesRegex(ValueError, "8.4"):
+                refresh.download(RELEASE)
+        run.assert_called_once_with(
+            ["curl", "--disable", "--version"], capture_output=True, check=True, timeout=5,
+        )
 
     def test_invalid_future_or_expired_release_never_fetches(self):
         for release in ("2026-10/../../file", "2026-11", "2026-09"):
-            with self.subTest(release=release), mock.patch.object(refresh, "urlopen") as fetch:
+            with self.subTest(release=release), mock.patch.object(refresh.subprocess, "run") as fetch:
                 with self.assertRaises(ValueError):
                     refresh.download(release)
                 fetch.assert_not_called()

@@ -30,6 +30,12 @@ format, ordering and non-overlap, and rejects fewer than 500,000 source rows,
 100 country labels or 1,000 US rows per family. These are corruption/anomaly
 guards, not proof of completeness or geographic accuracy. Missing families deny.
 
+Official downloads require curl 8.4 or later so the compressed size limit also
+applies when the server omits the content length. A missing or failed monthly
+download leaves the current data subject to its original expiry. Validate the
+official feed without database access by omitting `--apply`. Local-file
+validation does not require curl.
+
 Only `US` rows become CIDRs using exact range summarization; no supernet widening.
 The conservative policy removes CIDRs overlapping IANA special-purpose IPv4
 space (including anycast, multicast and reserved blocks), and accepts IPv6 only
