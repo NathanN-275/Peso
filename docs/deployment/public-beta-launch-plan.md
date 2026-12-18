@@ -145,28 +145,41 @@ The existing thresholds and candidate/artifact matching requirements still apply
 
 ## Fresh Render service preparation
 
-Use `render-public-beta-staging.yaml` for the staging pair and
-`render-public-beta.yaml` for the production pair. Both use the MVP Dockerfile,
-manual deployments, and one Starter API and one 1 CPU / 2 GB worker. Bind
-staging only to `peso-staging` with its own credentials and
+Keep staging on `render-public-beta-staging.yaml`. It defines both services.
+Bind staging only to `peso-staging` with its own credentials and
 `https://staging.usepeso.com` as the allowed Web App origin. Use
 `https://api-staging.usepeso.com` from the dedicated staging binding and verify
 HTTPS before each approved window. Keep signup disabled outside approved tests.
 
-A new Git-backed service can build on creation. Before approving creation,
-pin the linked branch tip to the reviewed SHA, verify its target workspace,
-region, service names and configuration, and verify the exact deployed SHA
-on both services. Stop the test window on a mismatch. Keep production creation
-behind its migration and recovery gates. Retain the old pair suspended.
+### Production rollout
 
-Use the recorded service identities in the verified staging configuration.
-Record provider-assigned production IDs, Blueprint hashes and source revision
-when verifying the pending production binding. Update the exact ID pins in
-release validation and retain the committed-source scanner's exact-occurrence
-review.
-Use the [Web MVP production preflight](web-mvp-migrations.md#production-cutover-preflight)
-before production cutover. Provision the fresh production pair after the
-approved migration and verification pass.
+Use two independent Render Blueprints with automatic sync off. Creating a
+service can start a paid deployment immediately. Before each step verify
+the reviewed commit, workspace, Virginia region, plan, budget and credentials.
+Get separate approval to plan and to apply each change. Keep the historical
+pair suspended, signup and private media off, and new uploads closed.
+
+1. After the [production cutover preflight](web-mvp-migrations.md#production-cutover-preflight)
+   and approved recovery, migration and verification steps, plan
+   `render-public-beta.yaml` for the API. Reject any saved plan that
+   includes a worker, public endpoint or unrelated change. Verify TLS
+   certificate and key delivery to the non-root runtime before provisioning.
+2. Verify the deployed commit and a trusted HTTPS connection from the
+   approved browser. Check CORS and ongoing `/health/ready` responses.
+   Confirm denial from an unauthorized device and off the private network.
+   Verify upload admission is disabled separately. A successful readiness
+   check only establishes that the admission row can be read.
+3. Once those checks pass, use a separate Blueprint pointing to
+   `render-public-beta-worker.yaml` at the same reviewed commit. Expect
+   exactly one analysis worker and no API changes. If the source moved,
+   revalidate both definitions before proceeding. Verify worker startup,
+   the deployed commit and job processing under the existing approval gates.
+   Keep intake closed until separately approved.
+
+Record both provider-assigned service IDs, each Blueprint SHA-256 and the
+reviewed source commit before verifying the [candidate binding](public-beta-candidate-binding.md).
+Update the exact ID pins in release validation and retain the committed-source
+scanner's exact-occurrence review.
 
 ## Source checkpoint and production acceptance
 
