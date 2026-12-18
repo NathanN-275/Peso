@@ -9,7 +9,7 @@ const output = path.join(root, 'dist');
 const publicFiles = [
   'og.png', 'robots.txt', 'peso-logo.png', 'favicon.png',
   'demo/peso-demo-thumbnail.jpg', 'demo/peso-pose-overlay.jpg',
-  'demo/peso-demo-captions.vtt', 'demo/peso-pin-assisted-bar-path.jpg',
+  'demo/peso-demo-captions.vtt', 'demo/peso-walkthrough.vtt', 'demo/peso-pin-assisted-bar-path.jpg',
   'auth/turnstile.css', 'auth/turnstile.js',
 ];
 const fonts = [
@@ -132,6 +132,8 @@ export function prepareBuild() {
     ...fontStyles, readInput('web/src/styles/global.css').toString('utf8'),
   ].join('\n'));
   const video = asset('peso-pose-overlay.mp4', readInput('assets/demo/peso-pose-overlay.mp4'));
+  const walkthrough = asset('peso-walkthrough.mp4', readInput('web/public/walkthrough/peso-walkthrough.mp4'));
+  const walkthroughPoster = asset('peso-walkthrough-poster.jpg', readInput('web/public/walkthrough/peso-walkthrough-poster.jpg'));
   const demoScript = asset('demo-video.js', readInput('web/src/scripts/demo-video.js'));
   const shared = { BETA_HREF: escapeHtml(betaHref), BETA_LABEL: escapeHtml(betaLabel) };
   const footer = template('components/site-footer', {
@@ -154,6 +156,7 @@ export function prepareBuild() {
         ? 'Create an account to upload a side-view squat video and review your analysis.'
         : 'The side-view squat beta is not open yet. This site previews the experience; signup, uploads, and analysis are unavailable.',
       DEMO_VIDEO_URL: escapeHtml(video), DEMO_SCRIPT_URL: escapeHtml(demoScript),
+      WALKTHROUGH_URL: escapeHtml(walkthrough), WALKTHROUGH_POSTER_URL: escapeHtml(walkthroughPoster),
     });
     const metadata = site ? [
       `<link rel="canonical" href="${escapeHtml(new URL(page.route, site).href)}" />`,

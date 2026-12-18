@@ -10,8 +10,9 @@ const project = path.resolve(__dirname, '..');
 const worker = path.join(__dirname, 'fixtures/marketing-renderer-worker.mjs');
 const routes = ['index.html', 'beta/index.html', 'privacy/index.html', 'terms/index.html', 'auth/turnstile/index.html'];
 const publicFiles = ['og.png', 'robots.txt', 'peso-logo.png', 'favicon.png', 'demo/peso-demo-thumbnail.jpg',
-  'demo/peso-pose-overlay.jpg', 'demo/peso-demo-captions.vtt', 'demo/peso-pin-assisted-bar-path.jpg',
+  'demo/peso-pose-overlay.jpg', 'demo/peso-demo-captions.vtt', 'demo/peso-walkthrough.vtt', 'demo/peso-pin-assisted-bar-path.jpg',
   'auth/turnstile.css', 'auth/turnstile.js'];
+const walkthroughFiles = ['walkthrough/peso-walkthrough.mp4', 'walkthrough/peso-walkthrough-poster.jpg'];
 const weights = [['archivo-black', '400'], ['inter', '400'], ['inter', '500'], ['inter', '600'], ['inter', '700']];
 // Reviewed font data identities. Updating fonts requires reviewing these inputs again.
 const fontHashes = {
@@ -59,7 +60,12 @@ function fixture() {
   try {
     for (const name of ['web/build.mjs', 'web/package.json', 'assets/demo/peso-pose-overlay.mp4']) put(root, name, input(project, name));
     fs.cpSync(path.join(project, 'web/src'), path.join(root, 'web/src'), { recursive: true });
-    for (const name of publicFiles) put(root, `web/public/${name}`, input(project, `web/public/${name}`));
+    for (const name of [...publicFiles, ...walkthroughFiles]) {
+      // The renderer copies video bytes without decoding them. Keep unit fixtures small.
+      const bytes = name === 'walkthrough/peso-walkthrough.mp4'
+        ? Buffer.from('walkthrough fixture bytes') : input(project, `web/public/${name}`);
+      put(root, `web/public/${name}`, bytes);
+    }
     for (const [name, expected] of Object.entries(fontHashes)) {
       const bytes = input(project, `web/node_modules/@fontsource/${name}`);
       assert.equal(digest(bytes), expected, `Reviewed font data changed: ${name}`);
@@ -75,7 +81,7 @@ function withFixture(callback) {
 function run(root, args, environment = {}) {
   const result = spawnSync(process.execPath, args, {
     cwd: root, env: { PATH: path.dirname(process.execPath), HOME: root, TMPDIR: os.tmpdir(), TZ: 'UTC', ...environment },
-    encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 * 1024,
+    encoding: 'utf8', timeout: 15000, maxBuffer: 32 * 1024 * 1024,
   });
   assert.ifError(result.error);
   assert.equal(result.signal, null, result.stderr);
@@ -192,7 +198,7 @@ test('R07 Template marker rejection', () => {
 
 test('R08 Local asset identity and references', () => withFixture(root => {
   const files = prepared(root);
-  assert.equal(files.size, 29);
+  assert.equal(files.size, 32);
   for (const name of publicFiles) assert.deepEqual(files.get(name), input(root, `web/public/${name}`), name);
   const styles = [];
   for (const [family, weight] of weights) {
@@ -222,6 +228,12 @@ test('R08 Local asset identity and references', () => withFixture(root => {
     assert.deepEqual(files.get(output), bytes);
     const attribute = name.endsWith('.mp4') ? 'data-src' : 'src';
     assert.ok(text(files, 'index.html').includes(`${attribute}="/${output}"`), `Emitted ${attribute} must resolve ${output}`);
+  }
+  for (const [name, attribute] of [['peso-walkthrough.mp4', 'src'], ['peso-walkthrough-poster.jpg', 'poster']]) {
+    const bytes = input(root, `web/public/walkthrough/${name}`);
+    const output = hashed(name, bytes);
+    assert.deepEqual(files.get(output), bytes);
+    assert.ok(text(files, 'index.html').includes(`${attribute}="/${output}"`));
   }
   for (const name of routes.slice(0, 4)) assert.ok(text(files, name).includes(`href="/${cssName}"`));
 }));
@@ -291,7 +303,7 @@ test('R13 CLI check is read-only', () => {
     const before = tree(root);
     const result = cli(root, ['--check']);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /five pages, 29 planned files; no files written/);
+    assert.match(result.stdout, /five pages, 32 planned files; no files written/);
     assert.deepEqual(tree(root), before);
     assert.equal(fs.existsSync(path.join(root, 'dist')), existing);
   });
@@ -325,7 +337,7 @@ test('R16 Write failure cleans partial output', () => withFixture(root => {
   assert.equal(fs.existsSync(path.join(root, 'dist')), false);
   const control = cli(root);
   assert.equal(control.status, 0, control.stderr);
-  assert.equal(Object.keys(tree(path.join(root, 'dist'))).length, 29);
+  assert.equal(Object.keys(tree(path.join(root, 'dist'))).length, 32);
 }));
 
 test('R17 Output symlink is refused', () => {
