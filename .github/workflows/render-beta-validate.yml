@@ -66,6 +66,7 @@ jobs:
           npm ci
           npm --prefix web ci
           python -m pip install --requirement backend/requirements.txt
+          python -m pip install --requirement backend/requirements-test.txt
 
       - name: Install and verify backend media tools
         run: |
@@ -119,7 +120,7 @@ jobs:
           CLEANUP_JOB_TOKEN: release-test-cleanup-token
           BACKEND_ALLOW_UNAUTHENTICATED_DEV_CLEANUP: "false"
           PESO_SKIP_AVATAR_NORMALIZER_TESTS: "true"
-        run: python -m unittest discover -s tests
+        run: python -m pytest tests
 
       - name: Build public MVP container without Azure
         run: docker build --pull --file Dockerfile.mvp --tag peso-render-beta:${{ github.sha }} .
