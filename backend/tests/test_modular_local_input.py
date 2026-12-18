@@ -136,3 +136,11 @@ def test_local_attributed_detection_adapter_when_installed(tmp_path):
   rows = save(tmp_path, "detections.json", [{"timestamp_ms": 100, "detections": [detection]}])
   result = cli.analyze_local("deadlift", trace=trace, detections=rows)
   assert result["local_input"]["equipment_observations"] == {"barbell": 1}
+
+def test_trace_does_not_relabel_hidden_or_repaired_joints_as_observations():
+  point = {"x": .4, "y": .5, "visibility": .99}
+  lm = {"left_hip": dict(point, occluded=True), "left_knee": dict(point, accepted_source="gap"),
+        "left_shoulder": dict(point, visual_only=True), "left_wrist": dict(point, chain_valid=False),
+        "right_wrist": dict(point, tracking_state="estimated"), "left_ankle": point}
+  frames, _ = cli._session({"frames": [{"timestamp_ms": 1, "landmarks": lm}]})
+  assert frames[0]["landmarks"] == {"left_ankle": point}

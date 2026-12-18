@@ -50,6 +50,13 @@ def _session(trace):
     # Out-of-frame detections must not silently become valid measurements.
     lm = {}
     for name, pt in frame["landmarks"].items():
+      # Never launder an occluded or repaired landmark into actual evidence by
+      # stripping its original uncertainty flags at this file boundary.
+      if isinstance(pt, Mapping) and (
+          pt.get("visual_only") or pt.get("occluded") or pt.get("chain_valid") is False
+          or pt.get("tracking_state") in ("estimated", "uncertain")
+          or pt.get("accepted_source") in ("gap", "predicted")):
+        continue
       if (isinstance(name, str) and isinstance(pt, Mapping)
           and all(finite(pt.get(k)) and 0 <= pt[k] <= 1 for k in ("x", "y", "visibility"))):
         lm[name] = {k: pt[k] for k in ("x", "y", "visibility")}
