@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import socket
 import ssl
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -51,6 +52,44 @@ def certificates(directory):
 
 
 class PrivateApiLoopback(unittest.TestCase):
+  def test_student_staging_boots_general_entrypoint_with_legacy_completion(self):
+    # Fresh interpreter because app.main binds its ASGI app and settings at import time.
+    # No credentials, networking, requests to providers or cross-test settings caches.
+    checked = subprocess.run(
+      [sys.executable, "-IB", "-c", """
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+from fastapi.testclient import TestClient
+from app import main
+settings = main.settings
+assert settings.backend_env == "production" and settings.upload_reservations_enabled and settings.analysis_intake_enabled
+with patch.object(main, "AnalysisJobRepository") as repo:
+  try:
+    main.create_private_api()
+  except RuntimeError:
+    pass
+  else:
+    raise AssertionError("Student deployment accepted the private production factory")
+  repo.assert_not_called()
+  with TestClient(main.app) as client:
+    assert client.get("/health/ready").status_code == 200
+    repo.return_value.check_readiness.assert_called_once_with()
+    for method, path in [
+      ("DELETE", "/account"), ("GET", "/videos/11111111-1111-4111-8111-111111111111/playback-url"),
+      ("POST", "/upload-reservations/11111111-1111-4111-8111-111111111111/complete"),
+    ]:
+      assert client.request(method, path).status_code == 401
+""", str(BACKEND)],
+      cwd=str(BACKEND), env={
+        "BACKEND_ENV": "production", "PESO_RUNTIME_PROFILE": "web-mvp", "PESO_DEPLOYMENT_ENVIRONMENT": "student",
+        "SUPABASE_URL": "https://iseqgaewjpjcxrndibep.supabase.co", "SUPABASE_SERVICE_ROLE_KEY": "synthetic-only",
+        "CLEANUP_JOB_TOKEN": "synthetic-only", "BUDGET_SHUTDOWN_TOKEN": "x" * 32,
+        "BACKEND_CORS_ORIGINS": "https://owner.example.invalid", "UPLOAD_RESERVATIONS_ENABLED": "true",
+      }, capture_output=True, timeout=15, text=True,
+    )
+    self.assertEqual(checked.returncode, 0, checked.stderr)
+
   def test_real_tls_listener_and_pilot_routes(self):
     with ExitStack() as stack:
       directory = Path(stack.enter_context(TemporaryDirectory()))
@@ -115,14 +154,39 @@ class PrivateApiLoopback(unittest.TestCase):
               client.close()
           self.assertEqual(status("/health"), 200)
           self.assertEqual(status("/health/ready"), 200)
-          self.assertEqual(status("/openapi.json"), 404)
-          self.assertEqual(status("/upload-reservations", "POST", RESERVE_BODY), 401)
-          self.assertEqual(status("/upload-reservations", "POST", RESERVE_BODY, True), 503)
-          self.assertEqual(status(f"/upload-reservations/{RESOURCE}/content", "PUT", b"fixture", True), 404)
-          self.assertEqual(status(f"/analyze/{RESOURCE}", "POST", owner=True), 503)
-          self.assertEqual(status(f"/videos/{RESOURCE}/quality-preflight", "POST", owner=True), 503)
-          for dep in (reservations, videos, jobs, storage, db.rpc):
+          # Even a bearer which the synthetic owner verifier would accept cannot dispatch product routes.
+          # The pilot must not depend on validation, auth rejection or feature flags inside those handlers.
+          denied = [
+            ("GET", "/openapi.json", None), ("GET", "/docs", None), ("GET", "/redoc", None),
+            ("POST", "/auth/v1/signup", "{}"), ("GET", "/rest/v1/videos", None),
+            ("GET", "/storage/v1/object/videos/fixture", None),
+            ("POST", "/upload-reservations", RESERVE_BODY),
+            ("PUT", f"/upload-reservations/{RESOURCE}/content", b"fixture"),
+            ("POST", f"/upload-reservations/{RESOURCE}/complete", "{}"),
+            ("POST", f"/analyze/{RESOURCE}", None), ("POST", f"/videos/{RESOURCE}/quality-preflight", None),
+            ("GET", f"/videos/{RESOURCE}/playback-url", None), ("POST", f"/videos/{RESOURCE}/analyzed-export", None),
+            ("POST", "/saved-lift-exports", json.dumps({"lift_ids": [RESOURCE]})),
+            ("GET", f"/saved-lift-exports/{RESOURCE}", None),
+            ("GET", f"/private-media/video/{RESOURCE}/source", None),
+            ("GET", f"/dev/analysis-runs/{RESOURCE}/export", None),
+            ("PUT", "/profile", "{}"), ("DELETE", "/account", None),
+            ("POST", "/internal/budget-admission/disable", "{}"),
+            ("POST", "/videos/cleanup-expired", None),
+          ]
+          for owner in (False, True):
+            for method, path, body in denied:
+              with self.subTest(owner=owner, path=path, method=method):
+                self.assertEqual(status(path, method, body, owner), 404)
+          for method in ("HEAD", "POST", "OPTIONS", "DELETE"):
+            with self.subTest(method=method):
+              self.assertEqual(status("/health/ready", method, owner=True), 405)
+          for dep in (reservations, videos, jobs, storage, db.rpc, auth.auth.get_user):
             dep.assert_not_called()
+          # Keep liveness and current readiness distinct after startup.
+          db.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
+            "id": 1, "enabled": True}
+          self.assertEqual(status("/health/ready"), 503)
+          self.assertEqual(status("/health"), 200)
           with self.assertRaises(ssl.SSLCertVerificationError):
             status("/health", context=ssl.create_default_context())
           with self.assertRaises(ssl.SSLCertVerificationError):
