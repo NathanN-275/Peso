@@ -155,7 +155,8 @@ def analyze_pull(cfg, frames, *, view, equipment):
             checks.append(check(name, "unreliable", reason, first))
     for start, peak, end, swing in reps:
         result["reps"].append({"start_ms": start.t, "end_ms": end.t, "phases": [
-            {"name": name, "timestamp_ms": p.t} for name,p in zip(cfg.phases,(start,peak,end))]})
+            {"name": name, "start_ms": a, "end_ms": b} for name,a,b in zip(
+                cfg.phases,(start.t,peak.t,peak.t),(peak.t,peak.t,end.t))]})
         checks.append(check("elbow_excursion","reliable",cfg.peak_message,peak.t))
         checks.append(check("torso_motion","reliable",
                             f"Visible trunk angle changed by {swing:.0f}°." +
