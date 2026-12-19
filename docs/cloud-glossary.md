@@ -3,8 +3,8 @@
 | Term | Meaning in Peso |
 | --- | --- |
 | Public marketing launch | Information-only public website at `/`, `/beta`, `/privacy`, and `/terms`; no signup, uploads, analysis, or email collection. It does not approve the public beta. |
-| Marketing hosting project | Dedicated `peso-marketing` Netlify project for marketing-only artifacts; production may become public after acceptance, while previews remain private. |
-| Private app hosting project | Existing `peso-webapp` Netlify project, including staging, previews, and historical deploys; stays private with production builds skipped until a separate beta release. |
+| Marketing hosting project | Dedicated `peso-marketing` Netlify project (`19cbad85-dd2d-4d3b-a24a-242de78d30af`) for marketing-only artifacts; production may become public after acceptance, while previews remain private. |
+| Private app hosting project | Existing `peso-webapp` Netlify project (`230da8eb-f00e-45d4-ba54-95f2e26f21c4`), including staging, previews, and historical deploys; stays private with production builds skipped until a separate beta release. |
 | Production backend freeze | Live Render auto-deploy off, with its deploy ID and commit retained; no backend deployment, migration, credential change, or service resumption during marketing launch. |
 | Public beta launch | Separate release enabling authenticated side-view squat analysis only after every full-beta operational and acceptance gate passes. |
 | Student environment | The single non-production Azure environment whose West US 3 workloads live in the legacy-named `peso-student-centralus-rg`; never a synonym for production. |
@@ -31,3 +31,9 @@
 | Media Validation Job | The bounded verification work performed by upload completion before analysis admission. |
 | Create-only SAS | A short-lived, HTTPS-only capability for one new blob; it grants no read, list, delete, or overwrite permission. |
 | Admission shutdown | A persistent refusal of new Upload Reservations; existing processing and owner-checked retrieval remain available. |
+| Analysis activity item | One owner-scoped lift/job shown independently, identified by video ID, original filename and queued timestamp. Duplicate filenames remain separate items. |
+| Queue confirmation | The untimed acknowledgement shown only after server admission; it does not mean processing or saving has completed. |
+| Analysis stage | A server-reported step: queued, downloading, pose, barbell tracking, saving, ready or failed. Stage labels and elapsed time are not percentages or ETAs. |
+| Playback session expiry | Expiration of the short-lived private playback lease; it does not establish deletion or expiry of the recording. |
+| Fitted video rectangle | The aspect-preserving contain rectangle shared by web video and every tracking overlay. |
+| Genuine thumbnail | An automatically generated frame from that lift's video; never the marketing screenshot or another lift's frame. |

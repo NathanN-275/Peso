@@ -1,0 +1,146 @@
+  <div class="page-shell marketing-home">
+    {{HEADER}}
+
+    <main id="main-content">
+      <section class="hero section-grid" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">Make your <span>next set</span> count.</h1>
+          <p class="hero-lede">
+            Film a side-view squat. Review your reps and get one focused coaching cue to try in your next set.
+          </p>
+          <div class="button-row">
+            <a class="button" href="{{BETA_HREF}}">{{BETA_LABEL}}</a>
+            <a class="button button--secondary" href="#walkthrough">Watch walkthrough</a>
+          </div>
+          <p class="trust-line">{{BETA_TRUST}}</p>
+        </div>
+        <div class="hero-visual">
+          <video class="hero-footage" data-hero-src="{{DEMO_VIDEO_URL}}" poster="/demo/peso-pose-overlay.jpg"
+            muted loop playsinline preload="none" aria-hidden="true" width="360" height="874"></video>
+          <div class="hero-annotation"><span>Side-view squat</span><strong>Movement analysis</strong></div>
+          <button class="hero-motion-toggle" type="button" hidden>Pause preview</button>
+        </div>
+      </section>
+
+      <section class="walkthrough-section" id="walkthrough" aria-labelledby="walkthrough-title">
+        <div class="section-heading">
+          <h2 id="walkthrough-title" class="section-title">Peso walkthrough</h2>
+          <p class="section-subtitle">From upload to Saved Lifts in 2 minutes 22 seconds.</p>
+        </div>
+        <div class="walkthrough-player">
+        <video
+          class="walkthrough-video"
+          controls
+          preload="none"
+          playsinline
+          poster="{{WALKTHROUGH_POSTER_URL}}"
+          aria-labelledby="walkthrough-title"
+          width="1920"
+          height="1080"
+        >
+          <source src="{{WALKTHROUGH_URL}}" type="video/mp4" />
+          <track kind="descriptions" src="/demo/peso-walkthrough.vtt" srclang="en" label="English descriptions" />
+          Your browser does not support video.
+          <a href="{{WALKTHROUGH_URL}}">Open the Peso walkthrough video</a>
+        </video>
+        <button class="watch-button" type="button" hidden aria-label="Play Peso walkthrough">
+          <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3v18l15-9z"/></svg>
+        </button>
+        </div>
+        <p><a class="inline-link" href="{{WALKTHROUGH_URL}}">Open walkthrough video directly</a></p>
+      </section>
+
+      <section class="workflow-section" id="how-it-works" aria-labelledby="workflow-title">
+        <div class="section-heading section-heading--center">
+          <h2 id="workflow-title" class="section-title">How it works</h2>
+          <p class="section-subtitle">From video to one useful focus.</p>
+        </div>
+        <ol class="workflow-grid">
+          <li><span class="step-number">01</span><h3>Record your set</h3><p>Frame one complete squat set from the side using a regular phone video.</p></li>
+          <li><span class="step-number">02</span><h3>See the observation</h3><p>Review rep results alongside the movement evidence Peso used.</p></li>
+          <li><span class="step-number">03</span><h3>Apply one cue</h3><p>Take a focused, evidence-backed action into your next set and save the result.</p></li>
+        </ol>
+      </section>
+
+      <section class="coaching-proof-section section-grid" id="coaching" aria-labelledby="coaching-title">
+        <div class="section-heading">
+          <h2 id="coaching-title" class="section-title">Follow the cue back to the rep.</h2>
+          <p id="demo-description">Watch the joint and bar markers follow a side-view squat. Peso checks depth, consistency and torso position. When footage is unclear, it asks for a better recording.</p>
+        <div class="example-explorer">
+          <p class="example-label">Example · Inconsistent depth</p>
+          <details class="example-step" open>
+            <summary>Observation</summary>
+            <p><strong>Inconsistent depth</strong>Depth varied across the set.</p>
+          </details>
+          <details class="example-step">
+            <summary>Evidence</summary>
+            <p><strong>Some reps finished higher</strong>Compare those reps with the deepest rep in the tracked video.</p>
+          </details>
+          <details class="example-step">
+            <summary>Next cue</summary>
+            <p><strong>Match your deepest reps</strong>Try a consistent depth on your next set.</p>
+          </details>
+        </div>
+        </div>
+        <div id="demo">
+          <div class="demo-outline">
+            <video
+              id="peso-demo-video"
+              data-src="{{DEMO_VIDEO_URL}}"
+              poster="/demo/peso-pose-overlay.jpg"
+              width="360"
+              height="874"
+              controls
+              loop
+              muted
+              playsinline
+              preload="none"
+              aria-describedby="demo-description"
+            >
+              <track
+                kind="descriptions"
+                src="/demo/peso-demo-captions.vtt"
+                srclang="en"
+                label="English descriptions"
+              />
+              Your browser does not support HTML video.
+            </video>
+            <noscript>
+              <a class="demo-fallback-link" href="{{DEMO_VIDEO_URL}}">Open the analysis video</a>
+            </noscript>
+          </div>
+        </div>
+      </section>
+
+      <section class="history-section section-grid" aria-labelledby="history-title">
+        <div class="history-stack" aria-label="Example Saved Lifts list">
+          <article class="lift-card lift-card--featured">
+            <img src="/demo/peso-pin-assisted-bar-path.jpg" width="360" height="874" alt="" />
+            <div><span>Today · Squat</span><strong>225 lb × 3</strong><small>Coaching cue saved</small></div>
+          </article>
+          <article class="lift-card"><span class="lift-icon">S</span><div><span>Aug 1 · Squat</span><strong>215 lb × 5</strong><small>Recent rep context</small></div></article>
+          <article class="lift-card"><span class="lift-icon lift-icon--muted">B</span><div><span>Jul 28 · Bench press</span><strong>165 lb × 6</strong><small>Saved on mobile</small></div></article>
+        </div>
+        <div class="section-heading">
+          <h2 id="history-title" class="section-title">Saved Lifts</h2>
+          <p class="section-subtitle">Keep your cue with the replay.</p>
+          <p>
+            Review the weight, reps and cue from your last session. When enough recent lifts match your exercise and camera angle, Peso can also compare detected rep counts.
+          </p>
+          <a class="inline-link" href="{{BETA_HREF}}">{{BETA_LABEL}}<span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <section class="final-cta" aria-labelledby="cta-title">
+        <div class="cta-glow"></div>
+        <h2 id="cta-title" class="section-title">Improve each set</h2>
+        <p class="section-subtitle">Bring one squat video. Leave with one clearer focus.</p>
+        <p>{{BETA_CTA}}</p>
+        <a class="button" href="{{BETA_HREF}}">{{BETA_LABEL}}</a>
+      </section>
+    </main>
+
+    {{FOOTER}}
+  </div>
+
+  <script type="module" src="{{DEMO_SCRIPT_URL}}"></script>

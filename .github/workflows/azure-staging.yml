@@ -1,9 +1,7 @@
 name: Verify and publish Student candidate
 
+# Historical Student publishing is separate from the Render/Supabase Web MVP.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 concurrency:
@@ -54,7 +52,17 @@ jobs:
         run: python scripts/fetch_pose_models.py
 
       - name: Audit Node dependencies
+        id: npm_audit
         run: npm run audit:ci
+
+      - name: Retain complete Node audit and policy evidence
+        if: ${{ always() && (steps.npm_audit.outcome == 'success' || steps.npm_audit.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: student-candidate-node-audit-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/npm-audit/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Run backend tests
         working-directory: backend
@@ -73,7 +81,7 @@ jobs:
 
   publish:
     name: Publish immutable backend image
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: verify
     runs-on: ubuntu-latest
     permissions:

@@ -34,41 +34,17 @@ The goal is to make lifting analysis easier to understand without requiring expe
 
 ## Current focus
 
-Peso is moving from a working mobile-first prototype toward a product that lifters can use through the web. The immediate goal is to launch a focused web beta while continuing to strengthen the analysis behind every result.
+Peso is preparing a combined public Web Beta: the Marketing Site and authenticated Web App at `/app`, with US-only signup and upload admission. The supported workflow is side-view squat analysis, from video upload through processing, review, and saving results.
 
-### Launch the web beta
+Current work focuses on release readiness and making that workflow dependable. The [public beta launch plan](docs/deployment/public-beta-launch-plan.md) describes the release sequence, and the [Production Readiness Review](docs/product/PRR.md) records acceptance requirements and remaining work.
 
-The web beta is the clearest path to getting Peso into users' hands and learning from real lifting videos. Current work is focused on turning the browser experience into a complete product flow: introducing Peso through the public Marketing Site, bringing users into the Web App, accepting side-view squat videos, showing analysis progress, and making results easy to review and save.
-
-The first release is intentionally narrow. It is designed to make one supported workflow dependable before expanding to more exercises, camera angles, and coaching features.
-
-### Improve tracking reliability
-
-Peso currently works best with side-view squat videos. The analysis pipeline is being improved to preserve the identity of the lifter's joints and visible barbell collar across frames, especially when gym equipment, motion blur, or partial occlusion makes tracking difficult.
-
-Current tracking priorities include:
-
-* making pin-assisted tracking more reliable
-* keeping the upper-back marker stable across frames
-* smoothing the barbell path overlay without hiding uncertain observations
-* improving pose landmark consistency throughout each squat
-* returning a clear limited-analysis result when a video cannot be analyzed confidently
-
-Front-view videos are also supported, but that analysis is still in development and needs further accuracy improvements.
-
-### Continue developing the mobile app
-
-Launching the web beta does not replace the mobile app. The Expo app remains in active development and will continue to evolve alongside the web product. The web beta provides a practical way to ship Peso and validate the core experience, while mobile development continues to improve recording, uploading, and reviewing lifts directly from a phone.
-
-### Validate the Azure Student backend candidate
-
-Current infrastructure work defines an isolated, non-production Render beta backed only by `peso-staging` and the private Netlify `main` branch. Azure Student compute is paused; absent Student workloads count as verified zero compute, and every existing supporting resource remains provisioned. Production Render, production Netlify, the production Supabase project, and `peso-rg` remain unchanged.
+Tracking reliability continues to improve, while front-view analysis remains in development. The Expo mobile app continues to evolve alongside the web product.
 
 ## Tech stack
 
 ### Marketing Site
 
-* Astro
+* Node static Marketing Site renderer
 * Static HTML and CSS
 * Netlify hosting
 
@@ -309,7 +285,7 @@ For Expo Go on a physical phone, the backend must bind to `0.0.0.0` so another d
 
 The public beta website is split into two browser surfaces:
 
-* Astro owns `/`, `/privacy`, and `/terms` under `web/`.
+* The Node renderer under `web/` owns `/`, `/beta`, `/privacy`, `/terms`, and the private challenge page.
 * `App.web.tsx` selects either the Expo Web App or the reusable native root,
   while `App.tsx` remains the native entry point.
 
@@ -319,6 +295,10 @@ Start the marketing site while editing public pages:
 npm run web:marketing
 ```
 
+This builds the guarded marketing artifact, then previews it on loopback port
+4173. Rebuild and refresh after edits. See [the renderer notes](web/README.md)
+for its fixed page/asset inputs and the isolated draft's pending lock/test work.
+
 Build both surfaces and preview the combined Netlify output locally:
 
 ```bash
@@ -327,19 +307,18 @@ npm run web:budget
 npm run web:preview
 ```
 
-The build writes the static Astro pages to `dist/` and the Expo single-page app
+The build writes static HTML pages to `dist/` and the Expo single-page app
 to `dist/app/`. `netlify.toml` serves existing marketing files first and rewrites
 only unknown `/app/*` paths to `/app/index.html`. The authenticated Web App uses
 durable real analysis keyed by `videoId`; fixture analysis is not part of the
 beta. Peso Account authentication, Analysis Activity, the shared Saved Lift
 Library, deletion, and export jobs use the authenticated backend.
 
-The website stays on Netlify and continues using the current non-Azure backend.
-Supabase remains responsible for auth, database records, and private video
-storage. The Azure Students work is an isolated West US 3 test backend candidate
-in the legacy-named `peso-student-centralus-rg`; it is not production and does
-not replace the current hosted backend until its acceptance gate passes. See
-`docs/deployment/azure-student-setup.md` for its scope and acceptance gate.
+The current Public Web Beta uses Netlify for the website, Render for the API
+and analysis worker, and Supabase for Auth, database records and private video
+storage. The November 5 MVP scope keeps historical Azure Student resources
+outside the active release. Follow the [MVP runtime boundary](docs/deployment/web-mvp-runtime.md)
+and [approved deployment gates](docs/deployment/public-beta-launch-plan.md).
 
 ## Backend API overview
 
@@ -432,7 +411,7 @@ The current version demonstrates the core product idea: upload a lifting video, 
 ├── lib/                    # Shared frontend utilities
 ├── scripts/                # Development scripts
 ├── src/                    # Native app and Web App source code
-├── web/                    # Astro Marketing Site
+├── web/                    # Static Marketing Site
 ├── supabase/migrations/    # Database migrations
 ├── App.tsx                 # Native app entry point
 ├── App.web.tsx             # Web App entry point
@@ -443,3 +422,11 @@ The current version demonstrates the core product idea: upload a lifting video, 
 ## Notes
 
 Peso is a coaching and analysis tool, not a medical or professional training replacement. The app is meant to help lifters review movement patterns and better understand their own training videos.
+
+## Reviewed dependency adapters
+
+The root Metro override uses official image-size 2.0.4 with a pinned one-file
+Metro 0.84.4 buffer/file API adapter. The old image-size local parser backport
+is retired; Braces and Forge backports remain. See
+[dependency patch verification](patches/dependencies/README.md). Existing root
+audit policy, expired treatment and public-launch requirements remain in force.

@@ -52,6 +52,7 @@ import SideSquatRecordingGuide from '../components/SideSquatRecordingGuide';
 import TrackingPinSetupModal from '../components/TrackingPinSetupModal';
 import VideoSetupModal from '../components/VideoSetupModal';
 import {
+  isLegacySquat,
   supportsPinAssistedTracking,
   trackingBarbellTarget,
   trackingPinNames,
@@ -64,6 +65,7 @@ import {
   VideoAnalysisStatus,
 } from '../types/videoAnalysis';
 import tokens from '../theme/tokens';
+import { measureSubmissionPhase } from '../../lib/submissionTiming';
 import type { TrackingSetup } from '../types/trackingSetup';
 import { createLocalVideoThumbnail, getUriScheme } from '../utils/localVideoThumbnail';
 import { resolveVideoDurationMs } from '../../lib/videoDurationPolicy';
@@ -77,12 +79,15 @@ type UploadVideoScreenProps = {
   sourceMode?: 'camera' | 'library';
   initialSelectedVideo?: ImagePicker.ImagePickerAsset | null;
   initialVideoSetup?: VideoSetupSelection | null;
+  isSelectionSupported?: (selection: VideoSetupSelection) => boolean;
+  unsupportedSelectionMessage?: string;
   onBack?: () => void;
   onRecordVideoPress?: () => void;
   onAnalysisQueued?: (activity: {
     videoId: string;
     jobId: string | null;
     status: VideoAnalysisStatus;
+    sourceFileName?: string | null;
   }) => void;
   onAnalysisSaved?: (videoId: string) => void | Promise<void>;
 };
@@ -141,6 +146,8 @@ export default function UploadVideoScreen({
   sourceMode = 'library',
   initialSelectedVideo = null,
   initialVideoSetup = null,
+  isSelectionSupported = () => true,
+  unsupportedSelectionMessage = 'This video setup is not supported yet.',
   onBack,
   onRecordVideoPress,
   onAnalysisQueued,
@@ -156,6 +163,7 @@ export default function UploadVideoScreen({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [setupModalVisible, setSetupModalVisible] = useState(!initialVideoSetup);
   const [videoSetup, setVideoSetup] = useState<VideoSetupSelection | null>(initialVideoSetup);
+  const setupSupported = videoSetup !== null && isSelectionSupported(videoSetup);
   const [selectedVideo, setSelectedVideo] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [resolvedVideoDurationMs, setResolvedVideoDurationMs] = useState<number | null>(null);
   const [trackingSetup, setTrackingSetup] = useState<TrackingSetup | null>(null);
@@ -310,6 +318,13 @@ export default function UploadVideoScreen({
     jobId: string | null;
     status: VideoAnalysisStatus;
   }) => {
+    if (isWeb && onAnalysisQueued) {
+      setUploading(false);
+      setAnalysisRunning(false);
+      setStatusMessage(null);
+      onAnalysisQueued({ ...activity, sourceFileName: selectedVideo?.fileName ?? null });
+      return;
+    }
     // Keep the successful queue state visible long enough for people to
     // understand why the app is returning to Home.
     setUploading(false);
@@ -354,10 +369,12 @@ export default function UploadVideoScreen({
       return;
     }
 
-    if (!videoSetup) {
+    if (!videoSetup || !setupSupported) {
       setSetupModalVisible(true);
       setStatusMessage(null);
-      setErrorMessage('Select an exercise and camera angle before starting analysis.');
+      setErrorMessage(videoSetup
+        ? unsupportedSelectionMessage
+        : 'Select an exercise and camera angle before starting analysis.');
       return;
     }
 
@@ -439,11 +456,11 @@ export default function UploadVideoScreen({
       if (requiresQualityPreflight(videoSetup)) {
         failurePhase = 'quality_preflight';
         setStatusMessage('Checking recording quality...');
-        const preflight = await runVideoQualityPreflight(
+        const preflight = await measureSubmissionPhase('quality_check', () => runVideoQualityPreflight(
           uploadResult.videoId,
           accessToken,
           run.controller.signal
-        );
+        ));
         if (!analysisRunIsCurrent(run)) {
           if (activeUploadedVideoRef.current?.videoId === uploadResult.videoId) {
             activeUploadedVideoRef.current = null;
@@ -494,11 +511,11 @@ export default function UploadVideoScreen({
       setStatusMessage('Starting analysis...');
       failurePhase = 'queue_analysis';
       console.log('[analysis] starting backend analysis', uploadResult.videoId);
-      const queuedResponse = await triggerVideoAnalysis(
+      const queuedResponse = await measureSubmissionPhase('queue_submission', () => triggerVideoAnalysis(
         uploadResult.videoId,
         accessToken,
         run.controller.signal
-      );
+      ));
       if (!analysisRunIsCurrent(run)) {
         if (activeUploadedVideoRef.current?.videoId === uploadResult.videoId) {
           activeUploadedVideoRef.current = null;
@@ -611,11 +628,11 @@ export default function UploadVideoScreen({
         }
         return;
       }
-      const queuedResponse = await triggerVideoAnalysis(
+      const queuedResponse = await measureSubmissionPhase('queue_submission', () => triggerVideoAnalysis(
         pendingUpload.videoId,
         accessToken,
         run.controller.signal
-      );
+      ));
       if (!analysisRunIsCurrent(run)) {
         if (activeUploadedVideoRef.current?.videoId === pendingUpload.videoId) {
           activeUploadedVideoRef.current = null;
@@ -1173,7 +1190,7 @@ export default function UploadVideoScreen({
     : [];
   const canStartAnalysis =
     // Only a fully configured, idle upload can be sent to analysis.
-    Boolean(selectedVideo && videoSetup) &&
+    Boolean(selectedVideo && setupSupported) &&
     !uploading &&
     !analysisRunning &&
     !isAnalysisInProgress(analysisStatus) &&
@@ -1247,6 +1264,8 @@ export default function UploadVideoScreen({
       <VideoSetupModal
         visible={setupModalVisible}
         initialSelection={videoSetup}
+        isSelectionSupported={isSelectionSupported}
+        unsupportedSelectionMessage={unsupportedSelectionMessage}
         availableWidth={screenLayout.width || undefined}
         availableHeight={screenLayout.height || undefined}
         onContinue={(selection) => {
@@ -1411,12 +1430,12 @@ export default function UploadVideoScreen({
               {trackingDetailsExpanded ? (
                 <View style={styles.trackingDetails}>
                   <Text style={styles.trackingSetupDescription}>
-                    {videoSetup?.angle === 'Front' && videoSetup.exercise.endsWith('Squat')
+                    {videoSetup?.angle === 'Front' && isLegacySquat(videoSetup.exercise)
                       ? 'Place any visible left or right body pins on one clear frame. Knees and ankles come first; hips and shoulders are optional.'
                       : 'Place any visible pins on one clear frame to help the pose and barbell trackers stay locked on you.'}
                   </Text>
                   <Text style={styles.accuracyDisclaimer}>
-                    {videoSetup?.angle === 'Front' && videoSetup.exercise.endsWith('Squat')
+                    {videoSetup?.angle === 'Front' && isLegacySquat(videoSetup.exercise)
                       ? 'Automatic tracking may be less accurate when knees or ankles are obscured.'
                       : 'Automatic tracking may be less accurate when joints or the barbell are obscured.'}
                   </Text>
@@ -1610,7 +1629,15 @@ export default function UploadVideoScreen({
             </Text>
             <Text style={styles.analysisOverlayHelper}>
               {uploading
-                ? 'Peso checks a small set of frames before full analysis.'
+                ? statusMessage?.includes('Uploading')
+                  ? 'Sending your video securely. Keep this page open until it is queued.'
+                  : statusMessage?.includes('Verifying')
+                    ? 'Checking that the video is readable and within the supported limits.'
+                    : statusMessage?.includes('quality support')
+                      ? 'Confirming that recording quality checks are available.'
+                    : statusMessage?.includes('quality')
+                      ? 'Checking sampled frames for camera angle, visibility, and recording quality.'
+                      : 'Preparing your video for the analysis queue.'
                 : 'We’re processing your lift. This may take a minute.'}
             </Text>
             <Button

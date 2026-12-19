@@ -3,6 +3,9 @@
 # dependencies
 node_modules/
 
+# Netlify state and automatically installed build plugins
+.netlify/
+
 # Expo
 .expo/
 dist/
@@ -54,6 +57,8 @@ backend/app/analysis/models/*.tmp
 *.mov
 *.MOV
 *.mp4
+!docs/architecture/assets/peso-walkthrough.mp4
+!web/public/walkthrough/peso-walkthrough.mp4
 
 # Local analysis observability artifacts
 backend/.peso/

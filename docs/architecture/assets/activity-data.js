@@ -1,9 +1,9 @@
 window.PESO_PROJECT_ACTIVITY = {
-  "generatedAt": "2026-08-07T00:12:27.354Z",
+  "generatedAt": "2026-12-18T22:34:14.770Z",
   "window": {
     "days": 90,
-    "startsAt": "2026-05-09T00:12:27.354Z",
-    "endsAt": "2026-08-07T00:12:27.354Z"
+    "startsAt": "2026-09-19T22:34:14.770Z",
+    "endsAt": "2026-12-18T22:34:14.770Z"
   },
   "repository": {
     "name": "NathanN-275/Peso",
@@ -12,159 +12,182 @@ window.PESO_PROJECT_ACTIVITY = {
   },
   "activity": {
     "summary": {
-      "commits": 144,
-      "activeDays": 41,
-      "fileChanges": 1327,
-      "additions": 98726,
-      "deletions": 29177
+      "commits": 182,
+      "activeDays": 27,
+      "fileChanges": 983,
+      "additions": 65542,
+      "deletions": 9182
+    },
+    "daily": {
+      "2026-12-18": 4,
+      "2026-12-17": 67,
+      "2026-12-16": 2,
+      "2026-12-15": 2,
+      "2026-12-14": 3,
+      "2026-12-07": 1,
+      "2026-12-04": 1,
+      "2026-12-02": 2,
+      "2026-11-30": 2,
+      "2026-11-23": 2,
+      "2026-11-19": 2,
+      "2026-11-18": 19,
+      "2026-11-17": 9,
+      "2026-11-16": 8,
+      "2026-11-15": 4,
+      "2026-11-13": 8,
+      "2026-11-12": 3,
+      "2026-10-05": 6,
+      "2026-10-04": 2,
+      "2026-10-01": 1,
+      "2026-09-30": 3,
+      "2026-09-28": 3,
+      "2026-09-27": 1,
+      "2026-09-23": 12,
+      "2026-09-22": 5,
+      "2026-09-21": 7,
+      "2026-09-20": 3
     },
     "weeks": [
       {
-        "start": "2026-05-04",
-        "commits": 0,
-        "fileChanges": 0,
-        "additions": 0,
-        "deletions": 0
+        "start": "2026-09-14",
+        "commits": 3,
+        "fileChanges": 36,
+        "additions": 821,
+        "deletions": 71
       },
       {
-        "start": "2026-05-11",
-        "commits": 21,
-        "fileChanges": 168,
-        "additions": 10080,
-        "deletions": 2461
+        "start": "2026-09-21",
+        "commits": 25,
+        "fileChanges": 127,
+        "additions": 5116,
+        "deletions": 261
       },
       {
-        "start": "2026-05-18",
-        "commits": 17,
-        "fileChanges": 150,
-        "additions": 13304,
-        "deletions": 1505
-      },
-      {
-        "start": "2026-05-25",
-        "commits": 10,
-        "fileChanges": 104,
-        "additions": 6064,
-        "deletions": 931
-      },
-      {
-        "start": "2026-06-01",
-        "commits": 0,
-        "fileChanges": 0,
-        "additions": 0,
-        "deletions": 0
-      },
-      {
-        "start": "2026-06-08",
-        "commits": 11,
-        "fileChanges": 107,
-        "additions": 6944,
-        "deletions": 876
-      },
-      {
-        "start": "2026-06-15",
-        "commits": 8,
-        "fileChanges": 89,
-        "additions": 5462,
-        "deletions": 383
-      },
-      {
-        "start": "2026-06-22",
-        "commits": 17,
-        "fileChanges": 119,
-        "additions": 4482,
-        "deletions": 2834
-      },
-      {
-        "start": "2026-06-29",
+        "start": "2026-09-28",
         "commits": 9,
-        "fileChanges": 59,
-        "additions": 4572,
-        "deletions": 239
+        "fileChanges": 27,
+        "additions": 933,
+        "deletions": 118
       },
       {
-        "start": "2026-07-06",
-        "commits": 18,
-        "fileChanges": 173,
-        "additions": 8695,
-        "deletions": 1417
+        "start": "2026-10-05",
+        "commits": 6,
+        "fileChanges": 34,
+        "additions": 2935,
+        "deletions": 133
       },
       {
-        "start": "2026-07-13",
-        "commits": 11,
-        "fileChanges": 114,
-        "additions": 8972,
-        "deletions": 736
-      },
-      {
-        "start": "2026-07-20",
-        "commits": 5,
-        "fileChanges": 74,
-        "additions": 14722,
-        "deletions": 11746
-      },
-      {
-        "start": "2026-07-27",
+        "start": "2026-10-12",
         "commits": 0,
         "fileChanges": 0,
         "additions": 0,
         "deletions": 0
       },
       {
-        "start": "2026-08-03",
-        "commits": 17,
-        "fileChanges": 170,
-        "additions": 15429,
-        "deletions": 6049
+        "start": "2026-10-19",
+        "commits": 0,
+        "fileChanges": 0,
+        "additions": 0,
+        "deletions": 0
+      },
+      {
+        "start": "2026-10-26",
+        "commits": 0,
+        "fileChanges": 0,
+        "additions": 0,
+        "deletions": 0
+      },
+      {
+        "start": "2026-11-02",
+        "commits": 0,
+        "fileChanges": 0,
+        "additions": 0,
+        "deletions": 0
+      },
+      {
+        "start": "2026-11-09",
+        "commits": 15,
+        "fileChanges": 397,
+        "additions": 43776,
+        "deletions": 7623
+      },
+      {
+        "start": "2026-11-16",
+        "commits": 38,
+        "fileChanges": 126,
+        "additions": 4467,
+        "deletions": 462
+      },
+      {
+        "start": "2026-11-23",
+        "commits": 2,
+        "fileChanges": 7,
+        "additions": 110,
+        "deletions": 14
+      },
+      {
+        "start": "2026-11-30",
+        "commits": 5,
+        "fileChanges": 17,
+        "additions": 145,
+        "deletions": 214
+      },
+      {
+        "start": "2026-12-07",
+        "commits": 1,
+        "fileChanges": 2,
+        "additions": 64,
+        "deletions": 8
+      },
+      {
+        "start": "2026-12-14",
+        "commits": 78,
+        "fileChanges": 210,
+        "additions": 7175,
+        "deletions": 278
       }
     ],
     "systems": [
       {
         "name": "Backend & analysis",
-        "fileChanges": 557,
-        "additions": 40382,
-        "deletions": 3607
-      },
-      {
-        "name": "Mobile & shared app",
-        "fileChanges": 387,
-        "additions": 19218,
-        "deletions": 4931
-      },
-      {
-        "name": "Documentation",
-        "fileChanges": 137,
-        "additions": 3855,
-        "deletions": 2593
+        "fileChanges": 316,
+        "additions": 21856,
+        "deletions": 1040
       },
       {
         "name": "Delivery & tooling",
-        "fileChanges": 135,
-        "additions": 19879,
-        "deletions": 17330
+        "fileChanges": 303,
+        "additions": 19208,
+        "deletions": 2002
       },
       {
-        "name": "Supabase data",
-        "fileChanges": 38,
-        "additions": 1160,
-        "deletions": 14
+        "name": "Documentation",
+        "fileChanges": 213,
+        "additions": 14021,
+        "deletions": 657
+      },
+      {
+        "name": "Mobile & shared app",
+        "fileChanges": 55,
+        "additions": 3138,
+        "deletions": 691
+      },
+      {
+        "name": "Web App",
+        "fileChanges": 35,
+        "additions": 1939,
+        "deletions": 263
       },
       {
         "name": "Marketing Site",
         "fileChanges": 31,
-        "additions": 5148,
-        "deletions": 93
+        "additions": 468,
+        "deletions": 4529
       },
       {
-        "name": "Web App",
-        "fileChanges": 24,
-        "additions": 4607,
-        "deletions": 609
-      },
-      {
-        "name": "Analysis dashboard",
-        "fileChanges": 18,
-        "additions": 4477,
+        "name": "Supabase data",
+        "fileChanges": 30,
+        "additions": 4912,
         "deletions": 0
       }
     ]
