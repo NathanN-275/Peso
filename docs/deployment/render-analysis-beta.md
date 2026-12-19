@@ -21,16 +21,11 @@ production Supabase project.
 
 Run the **Render Beta Release Validation** workflow manually from `main` or
 the approved `feat/combined-public-beta` candidate branch. Supply `release_sha`
-as the full reviewed 40-character source commit. Both jobs check out that exact
-commit; it must be an ancestor of the selected workflow branch. PR runs still
-skip the credentialed migration preview. This permits a candidate dry run
-without merging it into `main`, applying migrations, or accepting its backend
-binding. The artifact records source and workflow commits plus SQL checksums.
-It performs
-policy and release-environment tests, application type checking, backend tests,
-a root-Dockerfile build, offline Docker runtime checks, Render Blueprint
-validation, and the `peso-staging` migration-history check and dry run. Download
-and review the `render-beta-migration-plan-<run-id>` artifact.
+as the full reviewed 40-character source commit. The validation job checks out
+that exact commit; it must be an ancestor of the selected workflow branch.
+It runs policy and release-environment tests, application type checking,
+backend tests, an MVP image build, offline Docker checks, and Render Blueprint
+validation. It does not use database credentials, preview, apply, or deploy.
 Configure `RENDER_WORKSPACE_ID` as a non-secret repository variable and
 `RENDER_API_KEY` as a protected repository secret first. They are used only by
 the validation command to check schema, semantics, and conflicts; the workflow
@@ -43,11 +38,12 @@ The equivalent local Blueprint command requires Render CLI 2.7.1 or newer:
 render blueprints validate render-beta.yaml --workspace <non-production-workspace-id>
 ```
 
-Stop if migration history contains remote-only or out-of-order versions. Review
-every pending SQL file, its RLS impact, and rollback. The validation workflow
-does not apply migrations or deploy anything. Apply only the reviewed plan to
-`peso-staging` in a separately approved database change, then record the final
-migration list.
+Use the separate [staging zero-pending workflow](staging-zero-pending-preview.md)
+only after approval and verification of the pinned source, protected student
+environment, and read-only staging connection. It returns only a sanitized
+result and does not apply migrations. Stop if any migration is pending, the
+ledger differs, or the pooler cannot prove read-only access. Do not rerun a
+historical Render validation workflow to recover the old raw-log artifact.
 
 ## 3. Create the isolated Blueprint
 
