@@ -63,11 +63,57 @@ class HealthRoutesTest(unittest.TestCase):
   supabase_url=SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"],
   private_media_enabled=False,
   upload_reservations_enabled=False,
+  analysis_intake_enabled=False,
+  cors_allow_private_network=False,
 )
 class PrivateApiStartupTest(unittest.TestCase):
   def test_checks_schema_before_returning_app(self, settings, repo) -> None:
-    self.assertIs(main.create_private_api(), main.app)
+    self.assertIsNot(main.create_private_api(), main.app)
     repo.return_value.check_readiness.assert_called_once_with(require_closed_upload_admission=True)
+
+  def test_only_two_get_routes_and_no_redirects_or_cors_preflight(self, settings, repo) -> None:
+    pilot = main.create_private_api()
+    self.assertCountEqual(
+      [(route.path, route.methods) for route in pilot.routes],
+      [("/health", {"GET"}), ("/health/ready", {"GET"})],
+    )
+    with TestClient(pilot, follow_redirects=False) as client:
+      for path in ("/health", "/health/ready"):
+        with self.subTest(path=path):
+          self.assertEqual(client.get(path).status_code, 200)
+          self.assertEqual(client.get(path + "/").status_code, 404)
+          for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "TRACE", "OPTIONS"):
+            with self.subTest(method=method):
+              response = client.request(method, path, headers={
+                "Origin": "https://owner.example.invalid",
+                "Access-Control-Request-Method": "GET",
+              })
+              self.assertEqual(response.status_code, 405)
+              self.assertNotIn("access-control-allow-origin", response.headers)
+              self.assertNotIn("access-control-allow-private-network", response.headers)
+
+  def test_private_readiness_fails_closed_if_durable_gate_drifts_after_start(self, settings, repo) -> None:
+    with TestClient(main.create_private_api()) as client:
+      check = repo.return_value.check_readiness
+      check.reset_mock()
+      check.side_effect = RuntimeError("synthetic-only admission failure")
+      result = client.get("/health/ready")
+      self.assertEqual(result.status_code, 503)
+      self.assertNotIn("synthetic-only", result.text)
+      self.assertEqual(result.headers["cache-control"], "no-store")
+      check.assert_called_once_with(require_closed_upload_admission=True)
+
+  def test_factory_does_not_change_general_application_routes(self, settings, repo) -> None:
+    # Staging and legacy run app.main:app, not the private production factory.
+    main.create_private_api()
+    with TestClient(main.app) as client:
+      for method, path in (
+        ("GET", "/videos/11111111-1111-4111-8111-111111111111/playback-url"),
+        ("DELETE", "/account"),
+        ("POST", "/upload-reservations/11111111-1111-4111-8111-111111111111/complete"),
+      ):
+        with self.subTest(path=path):
+          self.assertEqual(client.request(method, path).status_code, 401)
 
   def test_missing_schema_prevents_startup(self, settings, repo) -> None:
     from fastapi import HTTPException
@@ -83,6 +129,7 @@ class PrivateApiStartupTest(unittest.TestCase):
       ("supabase_url", SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["student"]),
       ("private_media_enabled", True),
       ("upload_reservations_enabled", True),
+      ("analysis_intake_enabled", True),
     ):
       with self.subTest(setting=key), patch.object(settings, key, value), self.assertRaises(RuntimeError):
         main.create_private_api()

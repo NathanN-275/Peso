@@ -104,6 +104,7 @@ class Settings:
   max_video_width: int = DEFAULT_MAX_VIDEO_WIDTH
   max_video_height: int = DEFAULT_MAX_VIDEO_HEIGHT
   max_video_fps: float = DEFAULT_MAX_VIDEO_FPS
+  analysis_intake_enabled: bool = True
   upload_reservations_enabled: bool = False
   upload_storage_provider: str = "azure"
   upload_reservation_ttl_seconds: int = DEFAULT_UPLOAD_RESERVATION_TTL_SECONDS
@@ -543,6 +544,7 @@ def get_settings() -> Settings:
     max_video_width=max_video_width,
     max_video_height=max_video_height,
     max_video_fps=max_video_fps,
+    analysis_intake_enabled=_parse_bool_env("ANALYSIS_INTAKE_ENABLED", True),
     upload_reservations_enabled=upload_reservations_enabled,
     upload_storage_provider=upload_storage_provider,
     upload_reservation_ttl_seconds=upload_reservation_ttl_seconds,

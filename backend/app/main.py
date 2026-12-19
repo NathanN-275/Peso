@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import logging
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -79,10 +80,10 @@ def healthcheck() -> dict[str, str]:
   return {"status": "ok"}
 
 
-def _require_readiness(*, private_startup: bool = False) -> None:
+def _require_readiness(*, require_closed_admission: bool = False) -> None:
   try:
     repository = AnalysisJobRepository()
-    if private_startup:
+    if require_closed_admission:
       repository.check_readiness(require_closed_upload_admission=True)
     else:
       repository.check_readiness()
@@ -101,17 +102,41 @@ def readinesscheck() -> dict[str, str]:
 
 
 def create_private_api() -> FastAPI:
-  """Check application readiness before Render's TCP probe can succeed."""
+  """Construct the health-only pilot after all private startup gates pass."""
   if (
     settings.backend_env != "production"
     or settings.runtime_profile != "web-mvp"
     or settings.supabase_url != SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"]
+    or settings.analysis_intake_enabled is not False
     or settings.private_media_enabled
     or settings.upload_reservations_enabled is not False
   ):
-    raise RuntimeError("Private API requires the production web profile with private media and uploads disabled.")
-  _require_readiness(private_startup=True)
-  return app
+    raise RuntimeError("Private API requires the production web profile with private media, uploads and analysis intake disabled.")
+  _require_readiness(require_closed_admission=True)
+  # Do not mount the general app, its CORS preflight, or any current/future product routers.
+  # Owner/device authorization is an independent private ingress requirement.
+  pilot = FastAPI(
+    title="Peso Private Connectivity Pilot",
+    docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False,
+    lifespan=_pilot_lifespan,
+  )
+  pilot.add_middleware(LocalDevPrivateNetworkMiddleware)
+  pilot.add_api_route("/health", healthcheck, methods=["GET"])
+
+  @pilot.get("/health/ready")
+  def private_readinesscheck() -> dict[str, str]:
+    _require_readiness(require_closed_admission=True)
+    return {"status": "ready"}
+
+  return pilot
+
+
+@asynccontextmanager
+async def _pilot_lifespan(_: FastAPI):
+  try:
+    yield
+  finally:
+    await shutdown_http_clients()
 
 
 @app.on_event("shutdown")

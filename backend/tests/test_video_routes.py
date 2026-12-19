@@ -63,6 +63,21 @@ class VideoRoutesTest(unittest.TestCase):
     get_settings.cache_clear()
     reset_video_work_limits_for_tests()
 
+  def test_pilot_disables_analysis_and_preflight_before_any_media_or_queue_work(self) -> None:
+    with (
+      patch.dict(os.environ, {"ANALYSIS_INTAKE_ENABLED": "false"}),
+      patch("app.routes.videos.VideoRepository") as videos,
+      patch("app.routes.videos.StorageService") as storage,
+      patch("app.routes.videos.AnalysisJobRepository") as jobs,
+    ):
+      get_settings.cache_clear()
+      for handler in (queue_analysis, run_quality_preflight):
+        with self.subTest(handler=handler.__name__), self.assertRaises(HTTPException) as blocked:
+          handler(VIDEO_ID, USER_ID)
+        self.assertEqual(blocked.exception.status_code, 503)
+      for dependency in (videos, storage, jobs):
+        dependency.assert_not_called()
+
   def test_queue_analysis_queues_uploaded_owned_video(self) -> None:
     repository = MagicMock()
     repository.require_owned_video.return_value = {

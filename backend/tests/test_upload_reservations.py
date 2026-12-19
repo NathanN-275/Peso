@@ -213,8 +213,8 @@ class UploadReservationRoutesTest(unittest.TestCase):
     self.assertEqual(response.state, "verified")
     self.assertEqual(repository.verify_and_create_video.call_args.kwargs["metadata"]["duration_ms"], 1000)
 
-  def test_supabase_provider_completes_a_verified_upload(self) -> None:
-    settings = replace(SETTINGS, upload_storage_provider="supabase")
+  def test_supabase_provider_finishes_accepted_upload_even_with_new_intake_off(self) -> None:
+    settings = replace(SETTINGS, upload_storage_provider="supabase", upload_reservations_enabled=False)
     repository, supabase, http = MagicMock(), MagicMock(), MagicMock()
     repository.require_owned.return_value = self.reservation()
     repository.verify_and_create_video.return_value = {"video_id": VIDEO_ID}

@@ -46,6 +46,8 @@ services:
         value: supabase
       - key: MAX_USER_IN_PROGRESS_VIDEOS
         value: "3"
+      - key: ANALYSIS_INTAKE_ENABLED
+        value: "false"
       - key: ANALYSIS_PROFILE_MODE
         value: legacy
       - key: ANALYSIS_TRACE_ENABLED

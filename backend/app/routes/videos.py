@@ -941,11 +941,18 @@ def get_video_capabilities(
   )
 
 
+def _require_analysis_intake() -> None:
+  # Worker suspension and the upload gate do not fence already verified videos.
+  if not get_settings().analysis_intake_enabled:
+    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Analysis intake is disabled.")
+
+
 @router.post("/videos/{video_id}/quality-preflight", response_model=QualityPreflightResponse)
 def run_quality_preflight(
   video_id: UUID,
   user_id: str = Depends(get_current_user_id),
 ) -> QualityPreflightResponse:
+  _require_analysis_intake()
   repository = VideoRepository()
   video_id_str = str(video_id)
   video = repository.require_owned_video(video_id_str, user_id)
@@ -1005,6 +1012,7 @@ def queue_analysis(
   video_id: UUID,
   user_id: str = Depends(get_current_user_id),
 ) -> AnalyzeResponse:
+  _require_analysis_intake()
   # The durable queue owns work after this request returns.
   repository = VideoRepository()
   video_id_str = str(video_id)
