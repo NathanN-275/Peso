@@ -20,7 +20,7 @@ Legend: **Local** = local/synthetic; **Historical** = observed previously, not r
 | 10 | Product E2E | Local/API reservation and completion proved; Chromium browser fixture reached queued analysis with intercepted HTTP only. No accepted hosted workflow. | Browser through real analysis, save/play/export/delete, longest clips, failed analysis, and cleanup on approved staging. |
 | 11 | Browser/accessibility | [Local four-profile smoke](web-readiness-20261220.md) passed Chromium and WebKit, desktop/mobile widths, keyboard/skip, fonts, login/signup reload. | Real Auth, browser upload, visual comparison, Firefox and exact production artifact/budgets remain. |
 | 12 | US-IP signup | Local policies exist; live refresh/hook and alert delivery not verified; schedules not inferred from definitions. | Verify isolated dataset freshness, hook, IPv4/IPv6, proxy behavior and signed-in international uploads; separate workflow/production approval. |
-| 13 | Budget controls | Local no-new reservations and catalog behavior; exact-main budget job skipped. Historical pricing does not confirm current all-in cap. | Confirm all provider costs, monitored alerts, actual/projected spend, intake closing and accepted jobs finishing, approval for activation and any charge. |
+| 13 | Budget controls | Local no-new reservations and catalog behavior; exact-main budget job skipped. Historical pricing does not confirm current all-in cap. The collector covers only Render, Supabase and Netlify; if a run is missed, the current admission row does not expire on its own. | Confirm all provider costs, monitored alerts, actual/projected spend, intake closing and accepted jobs finishing, approval for activation and any charge. |
 | 14 | Reliability | Local worker/database and cleanup guardrails do not establish ongoing status. | Staging reliability and operational receipts for queue, limits, cleanup, error reporting, alerts, interruption/recovery. |
 | 15 | Final candidate | CI on exact main plus local worktree verification; review-only docs/tooling not pushed. | Reconcile approved changes, repin final SHA and artifact IDs, review required #60 contexts. PR edits/merge separate. |
 | 16 | Production cutover | Not run. | Approved window, reconciliation, independent recovery and pre/post checks. Separate preview and migration apply decisions; stop if drift/expiry. |
@@ -33,7 +33,7 @@ Legend: **Local** = local/synthetic; **Historical** = observed previously, not r
 
 - Browser lane may use a separately isolated local browser fixture with only synthetic intercepts. Hosted staging globals are not a local harness.
 - Recovery lane plans independently; do not read the owner drive, create a backup or contact any provider on this checklist alone.
-- Operations lane may exercise deterministic/no-outbound fixture tests. Activation, email sends and geography refresh are not approved by a local pass.
+- Operations lane may exercise deterministic/no-outbound fixture tests. The operations lane passed 65 focused offline tests (38 geography, 18 budget policy/monitor, 9 API intake); five DB-hook cases were not run. Activation, email sends and geography refresh are not approved by a local pass.
 - Infrastructure lane validates schema, policy and plans offline; does not contact providers as part of delegated source work.
 - Root reran **88 focused offline checks**: 14 pilot preflight, 18 staging, 16 drain and 40 Node release/Blueprint checks. The initial sandbox-restricted temp-file failures cleared with scratch access; no source change required.
 
