@@ -1,6 +1,6 @@
 # Disposable upload-drain rehearsal
 
-Status: **not run**. This is a local rehearsal, not hosted staging or production evidence. Do not resume either Render staging service or reuse the existing Supabase project.
+Status: **local negative control reproduced; completion-safe cutoff not demonstrated**. No hosted staging or production evidence. Do not resume either Render staging service or reuse the existing Supabase project.
 
 ## What the inventory settled
 
@@ -32,3 +32,13 @@ Use real local Supabase Storage, Auth, Postgres and PostgREST, with a private bu
 - Cloudflare denial is necessary but not enough: the API's health endpoints have server TLS but no client authentication. Verify isolation from other Render workloads that could dial the origin directly, or use an independently reviewed origin restriction before allocation.
 - Startup and readiness read the durable admission state through PostgREST. A blanket Data API block would also stop those reads. Verify a narrow runtime-read path and every writer fence together before proposing any production change.
 - The historical recovery rehearsal does not verify a fresh restorable archive. No production preview, apply, private ingress, or release PR merge is authorized by this local runbook.
+
+## Local Storage result | 2026-12-20 ET
+
+**Reject the coarse INSERT-policy cutoff.** A real, disposable Supabase Storage server rejected a previously admitted standard upload when it rechecked policy at completion. This was a negative control, not a successful drain.
+
+- Environment: Docker Desktop server 29.8.0, Intel Mac; pinned stock Supabase Postgres 17.6.1.165 (`sha256:28f0e16a019e648089fc1a6d333549a55548f6019c15ae4bd7cd58b989027518`) and Storage API v1.84.34 (`sha256:4cb75cee56eaca2a6e9544fa998161dfc6d6b5d4797efd1f2b40d0b93622a589`). Loaded only cached image IDs, on an internal network with no published ports or host data mounted. Test credentials were generated for the disposable stack.
+- Test: Both synthetic actors wrote successfully before cutoff. Actor A sent headers and the initial bytes of a valid MP4, and Storage's own database policy check logged an allow for that exact path. The request was still open and the durable object did not yet exist. Closed only the fixture's INSERT policy; confirmed the stored setting. Actor B's new upload returned HTTP 400 Unauthorized and had no durable object.
+- Completion: Sent the remaining bytes on the same previously admitted request. The database logged a second, denied policy check for its path. Storage returned HTTP 400 Unauthorized and the object count was zero. A file stored before cutoff remained downloadable under its owner; SHA-256 matched the source. Restored the fixture rule, and a fresh upload was accepted, independently read back and matched by SHA-256. Verified both test containers and their internal network were removed.
+- An earlier run produced the same rejection; the repeat added the second policy-log assertion and download hashes. Retried fixture setup after correcting the disposable database role password and readback harness. No hosted project, live credentials, deployment, or existing Docker resources were modified; Docker Desktop was left running.
+- Limits: no legacy API registration against this stack, provider-managed verification, signed uploads, TUS, S3, privileged jobs, or finalizer proof. A previously stored object's continued readability does not rescue a failed in-flight upload. Keep legacy completion available and work on an enforceable intake boundary that separates initiation from completion before proposing cutover. Do not merge #60 or freeze production on this evidence.
