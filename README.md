@@ -7,6 +7,16 @@ The current version focuses on side-view squat analysis. A front view is in deve
 ## Demo
 
 <p align="center">
+  <a href="web/public/walkthrough/peso-walkthrough.mp4?raw=true">
+    <img src="web/public/walkthrough/peso-walkthrough-poster.jpg" alt="Watch the Peso walkthrough from squat upload to saved lift" width="640">
+  </a>
+</p>
+
+**[Watch the Peso walkthrough (2:22, MP4)](web/public/walkthrough/peso-walkthrough.mp4?raw=true)** · [Timed video descriptions](web/public/demo/peso-walkthrough.vtt)
+
+See how to upload a squat video, place tracking markers, review the replay and coaching cues, and save the set.
+
+<p align="center">
   <img src="assets/demo/peso-pin-assisted-tracking.gif" alt="Peso pin-assisted tracking demo" width="280">
   &nbsp;
   <img src="assets/demo/peso-pose-overlay.gif" alt="Peso pose overlay demo" width="280">
