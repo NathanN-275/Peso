@@ -13,3 +13,28 @@ Nathan confirmed he is the sole collaborator. The proposed independent-review Gi
 Up to 10 minutes and $0, current staging ledger only. The owner starts the single bounded query in an approved, reviewed local client with a temporary staging-only binding. Independently confirm effective and session identities, role scope, read-only mode and the staged connection target before the fixed query. Compare the ordered history to the expected catalog and keep only sanitized match/count evidence. No migration CLI, apply, workflow runs, production access, app data, permission edits, or repeat connection on ambiguous identity. Stop on mismatch or expiry and close the connection; remove only temporary local credential material. There is no supported live entry point in the repo's current synthetic verifier.
 
 Possible result: “52 staging ledger version/name pairs matched at [UTC].” Do not claim the ledger proves applied SQL bytes, zero pending according to the migration CLI, production schema compatibility, or launch clearance.
+
+## Staging dashboard role review | December 20
+
+Reviewed only the Supabase Database Roles page for the verified `peso-staging`
+project. The project role list showed the PostgreSQL administrator and the
+analysis scaler; the scaler cannot log in. The provider-managed read-only
+role can log in and bypasses row-level security. None is an acceptable
+ledger-only identity. The page shows role attributes but did not establish
+effective grants. No SQL, member access rule, connection credentials, table
+rows, production project or edits were involved.
+
+**Do not create the login yet.** PostgreSQL adds privileges from `PUBLIC` to
+direct grants and memberships. Revoking a privilege only from the proposed
+role cannot negate a shared grant; a read-only default is not a substitute.
+Before any separately approved provisioning, review a bounded read-only
+staging catalog snapshot: project/database, owner and runtime roles,
+memberships, ownership, database/schema/table/column ACLs and default ACLs,
+temporary object privileges, and callable app functions with elevated rights.
+Use only sanitized grant and blocker counts. Retain ordinary system-catalog
+visibility separately from application-data access. If the design requires
+altering shared grants, modifying an existing role, or depending on an
+unreviewable access path, stop and leave the live ledger check deferred.
+
+References: [PostgreSQL GRANT](https://www.postgresql.org/docs/18/sql-grant.html)
+and [Supabase database token scope](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration/database-token-access-for-trusted-partners).
