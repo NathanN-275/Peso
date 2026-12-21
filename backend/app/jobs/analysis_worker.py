@@ -153,7 +153,10 @@ class InlineAnalysisRunner:
     return AnalysisRunOutcome(True)
 
 
-def _run_analysis_child(video_id: str, job_id: str, worker_id: str, attempt_count: int, messages: Any, startup: Any) -> None:
+def _run_analysis_child(
+  video_id: str, job_id: str, worker_id: str, attempt_count: int,
+  messages: Any, startup: Any, deadline: float | None = None,
+) -> None:
   if os.name == "posix":
     os.setsid()
   messages.put({"type": "ready", "pid": os.getpid(),
@@ -171,7 +174,10 @@ def _run_analysis_child(video_id: str, job_id: str, worker_id: str, attempt_coun
     messages.put({"type": "stage", "stage": stage, "job_id": job_id})
 
   try:
-    analyze_video(video_id, job_id=job_id, worker_id=worker_id, attempt_count=attempt_count, progress_callback=report_stage)
+    analyze_video(
+      video_id, job_id=job_id, worker_id=worker_id, attempt_count=attempt_count,
+      progress_callback=report_stage, worker_deadline=deadline,
+    )
   except BaseException as error:
     messages.put({
       "type": "failed",
@@ -213,9 +219,10 @@ class InterruptibleAnalysisRunner:
     context = multiprocessing.get_context("spawn")
     messages = context.Queue()
     startup = context.Event()
+    deadline = time.monotonic() + timeout_seconds
     process = context.Process(
       target=_run_analysis_child,
-      args=(video_id, job_id, worker_id, attempt_count, messages, startup),
+      args=(video_id, job_id, worker_id, attempt_count, messages, startup, deadline),
       name=f"analysis-{video_id}",
     )
     process.start()
@@ -259,7 +266,6 @@ class InterruptibleAnalysisRunner:
     cancellation_thread = threading.Thread(
       target=watch_cancellation, name=f"cancel-{job_id}", daemon=True)
     cancellation_thread.start()
-    deadline = time.monotonic() + timeout_seconds
     next_memory_sample_at = time.monotonic()
     outcome: AnalysisRunOutcome | None = None
     current_stage = "starting"

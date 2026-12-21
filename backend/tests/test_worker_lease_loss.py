@@ -20,7 +20,7 @@ from app.jobs.analysis_worker import (
 JOB = {'id': '55555555-5555-5555-5555-555555555555', 'video_id': '11111111-1111-1111-1111-111111111111', 'status':'processing', 'attempt_count': 1}
 
 
-def synthetic_analysis_child(directory, mode, worker_id, attempt_count, messages, startup):
+def synthetic_analysis_child(directory, mode, worker_id, attempt_count, messages, startup, deadline):
   # Match the production child's isolated POSIX group without importing models.
   if os.name == 'posix':
     os.setsid()
@@ -94,6 +94,13 @@ class SyntheticSpawnContext:
 
 
 class ChildGroupStartupTest(unittest.TestCase):
+  def test_child_forwards_the_supervisor_deadline(self):
+    pipeline = MagicMock()
+    with patch("app.jobs.analysis_worker.os.setsid", create=True), \
+         patch.dict(sys.modules, {"app.analysis.pipeline": pipeline}):
+      _run_analysis_child("video", "job", "worker", 1, MagicMock(), MagicMock(), deadline=234.5)
+    self.assertEqual(pipeline.analyze_video.call_args.kwargs["worker_deadline"], 234.5)
+
   @unittest.skipUnless(os.name == 'posix', 'Production group startup is POSIX.')
   def test_actual_child_waits_for_group_ack_before_loading_analysis(self):
     messages=MagicMock();startup=MagicMock();startup.wait.return_value=False

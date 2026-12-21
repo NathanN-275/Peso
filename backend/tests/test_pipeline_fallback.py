@@ -600,6 +600,37 @@ class PipelineFallbackTest(unittest.TestCase):
       ["downloading", "pose", "barbell_tracking", "saving"],
     )
 
+  def test_incomplete_fallback_keeps_primary_result_and_reserves_time_for_saving(self):
+    pipeline = self._import_pipeline()
+    for error, reason in (
+      (pipeline.FallbackBudgetExceeded(), "fallback_time_budget_exceeded"),
+      (pipeline.FallbackModelsMissing(), "fallback_models_missing"),
+    ):
+      repository = self._repository()
+      primary = MagicMock(config=PoseEstimatorConfig())
+      primary.run.return_value = self._estimation()
+      fallback = MagicMock()
+      fallback.run.side_effect = error
+      with (
+        self.subTest(reason=reason),
+        patch.object(pipeline, "VideoRepository", return_value=repository),
+        patch.object(pipeline, "StorageService"),
+        patch.object(pipeline, "get_settings", return_value=SimpleNamespace(model_version="test")),
+        patch.object(pipeline, "PoseEstimator", side_effect=[primary, fallback]) as estimator,
+        patch.object(pipeline, "_analyze_squat_result", return_value=self._uncertain_result()),
+        patch.object(pipeline.time, "monotonic", return_value=100),
+      ):
+        pipeline.analyze_video("video-1", job_id="job", worker_id="worker", attempt_count=1,
+                               worker_deadline=180)
+        self.assertEqual(estimator.call_args.kwargs["deadline"], 140)
+        saved = repository.save_analysis_result.call_args.args[2]
+        self.assertEqual(saved["pose_backend"], "mediapipe")
+        self.assertEqual(saved["rep_count"], 1)
+        self.assertFalse(saved["fallback_triggered"])
+        self.assertEqual(saved["fallback_unavailable_reason"], reason)
+        self.assertEqual(saved["diagnostics"]["fallback_unavailable_reason"], reason)
+        repository.update_video.assert_any_call("video-1", {"status": "completed"})
+
   def test_analyze_records_missing_dependency_when_rtmpose_fallback_fails(self) -> None:
     pipeline = self._import_pipeline()
     repository = self._repository()

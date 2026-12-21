@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import ANY, Mock, patch
 
 import cv2
@@ -11,6 +13,8 @@ from app.analysis.pose_estimator import (
   PoseEstimator,
   PoseEstimatorConfig,
   RTMPoseBackend,
+  FallbackBudgetExceeded,
+  FallbackModelsMissing,
   empty_landmarks,
   landmarks_from_coco17,
   _scaled_dimensions,
@@ -31,9 +35,42 @@ from app.analysis.sampling import (
 class PoseEstimatorConfigTest(unittest.TestCase):
   def test_fallback_uses_cpu_by_default_and_preserves_explicit_devices(self):
     for device, expected in (("auto", "cpu"), ("cpu", "cpu"), ("cuda", "cuda"), ("mps", "mps")):
-      with self.subTest(device=device), patch.dict("sys.modules", {"rtmlib": Mock()}) as modules:
+      with self.subTest(device=device), patch.dict(os.environ, {"PESO_RUNTIME_PROFILE": "legacy"}), \
+           patch.dict("sys.modules", {"rtmlib": Mock()}) as modules:
         RTMPoseBackend(PoseEstimatorConfig(pose_fallback_device=device))
         self.assertEqual(modules["rtmlib"].PoseTracker.call_args.kwargs["device"], expected)
+
+  def test_web_worker_uses_only_local_fallback_models(self):
+    from rtmlib import Body
+    with tempfile.TemporaryDirectory() as directory, \
+         patch.dict(os.environ, {"PESO_RUNTIME_PROFILE": "web-mvp", "TORCH_HOME": directory}), \
+         patch("rtmlib.PoseTracker") as tracker:
+      root = Path(directory) / "hub" / "checkpoints"
+      root.mkdir(parents=True)
+      spec = Body.MODE["balanced"]
+      for key in ("det", "pose"):
+        with self.assertRaises(FallbackModelsMissing):
+          RTMPoseBackend(PoseEstimatorConfig())
+        tracker.assert_not_called()
+        (root / Path(spec[key]).with_suffix(".onnx").name).touch()
+      RTMPoseBackend(PoseEstimatorConfig())
+      model = tracker.call_args.args[0]
+      for key in ("det", "pose"):
+        self.assertEqual(Path(model.keywords[key]).parent, root)
+        self.assertEqual(model.keywords[key + "_input_size"], spec[key + "_input_size"])
+
+  def test_expired_fallback_discards_partial_frames_and_closes_backend(self):
+    estimator = PoseEstimator(config=PoseEstimatorConfig(pose_backend="rtmpose"), deadline=10)
+    capture = Mock()
+    capture.read.return_value = (True, np.zeros((32, 32, 3), dtype=np.uint8))
+    capture.get.return_value = 0
+    with patch("app.analysis.pose_estimator.time.monotonic", side_effect=[8, 9, 10]), \
+         patch("app.analysis.pose_estimator._create_pose_backend") as create:
+      with self.assertRaises(FallbackBudgetExceeded):
+        estimator._run_backend(capture=capture, cv2=cv2, fps=12, frame_step=1,
+                               processed_width=32, processed_height=32, backend_name="rtmpose")
+      create.return_value.process.assert_called_once()
+      create.return_value.close.assert_called_once()
 
   def test_analysis_profile_defaults_to_rollback_profile(self) -> None:
     with patch.dict(os.environ, {}, clear=True):

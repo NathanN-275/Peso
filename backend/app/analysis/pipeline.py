@@ -30,7 +30,7 @@ from .manual_tracking import (
   validate_tracking_setup,
 )
 from .pose_fallback import analysis_needs_pose_fallback
-from .pose_estimator import PoseEstimator
+from .pose_estimator import FallbackBudgetExceeded, FallbackModelsMissing, PoseEstimator
 from .pose_repair import repair_selected_side_pose
 from .pose_validator import is_body_point_occluded_by_plate, validate_squat_pose_frames
 from .tracking_core import detect_tracking_objects, run_apache_v1_tracking, tracking_core_config_from_env
@@ -1413,6 +1413,7 @@ def analyze_video(
   worker_id: str,
   attempt_count: int,
   progress_callback: Callable[[str], None] | None = None,
+  worker_deadline: float | None = None,
 ) -> None:
   # The pipeline loads the video, estimates pose, then stores results.
   analysis_started = time.perf_counter()
@@ -1621,7 +1622,10 @@ def analyze_video(
       fallback_config = replace(estimator.config, pose_backend="rtmpose")
       fallback_attempted = True
       try:
-        fallback_estimation = PoseEstimator(config=fallback_config).run(str(temp_file))
+        # Leave half the remaining job time for tracking, saving and media work.
+        now = time.monotonic()
+        cutoff = None if worker_deadline is None else now + (worker_deadline - now) / 2
+        fallback_estimation = PoseEstimator(config=fallback_config, deadline=cutoff).run(str(temp_file))
         record_stage_timing("pose_fallback", stage_started)
         trace_call(
           "snapshot",
@@ -1726,6 +1730,14 @@ def analyze_video(
             fallback_recommended=True,
             fallback_unavailable_reason="fallback_no_pose_detected",
           )
+      except (FallbackBudgetExceeded, FallbackModelsMissing) as unavailable:
+        record_stage_timing("pose_fallback", stage_started)
+        reason = ("fallback_time_budget_exceeded" if isinstance(unavailable, FallbackBudgetExceeded)
+                  else "fallback_models_missing")
+        _annotate_pose_backend(
+          result, estimation, fallback_attempted=True, fallback_triggered=False,
+          fallback_reason=fallback_reason, fallback_recommended=True, fallback_unavailable_reason=reason,
+        )
       except Exception as fallback_error:
         fallback_unavailable_reason = _fallback_unavailable_reason(fallback_error)
         logger.warning(
