@@ -7,6 +7,16 @@ The current version focuses on side-view squat analysis. A front view is in deve
 ## Demo
 
 <p align="center">
+  <a href="web/public/walkthrough/peso-walkthrough.mp4?raw=true">
+    <img src="web/public/walkthrough/peso-walkthrough-poster.jpg" alt="Watch the Peso walkthrough from squat upload to saved lift" width="640">
+  </a>
+</p>
+
+**[Watch the Peso walkthrough (2:22, MP4)](web/public/walkthrough/peso-walkthrough.mp4?raw=true)** · [Timed video descriptions](web/public/demo/peso-walkthrough.vtt)
+
+See how to upload a squat video, place tracking markers, review the replay and coaching cues, and save the set.
+
+<p align="center">
   <img src="assets/demo/peso-pin-assisted-tracking.gif" alt="Peso pin-assisted tracking demo" width="280">
   &nbsp;
   <img src="assets/demo/peso-pose-overlay.gif" alt="Peso pose overlay demo" width="280">
@@ -76,9 +86,6 @@ Tracking reliability continues to improve, while front-view analysis remains in 
 * FFmpeg
 * Supabase Auth, Database, and Storage
 * Render for the current hosted API and worker
-* Azure Container Apps for the isolated non-production Student backend candidate
-* Azure Key Vault and managed identities for candidate runtime secrets
-* GitHub Actions OIDC for candidate deployments without a stored Azure client secret
 
 ## How the app works
 
@@ -316,8 +323,7 @@ Library, deletion, and export jobs use the authenticated backend.
 
 The current Public Web Beta uses Netlify for the website, Render for the API
 and analysis worker, and Supabase for Auth, database records and private video
-storage. The November 5 MVP scope keeps historical Azure Student resources
-outside the active release. Follow the [MVP runtime boundary](docs/deployment/web-mvp-runtime.md)
+storage. The [Azure Student deployment](docs/deployment/azure-student-retirement.md) has been retired. Follow the [MVP runtime boundary](docs/deployment/web-mvp-runtime.md)
 and [approved deployment gates](docs/deployment/public-beta-launch-plan.md).
 
 ## Backend API overview
@@ -399,7 +405,7 @@ backend/.venv/bin/python scripts/cleanup_supabase_storage.py --dry-run
 
 Peso is under active development.
 
-The current version demonstrates the core product idea: upload a lifting video, analyze the movement, and return useful visual feedback. Current work is split across three tracks: completing the focused authenticated web beta, improving tracking reliability across real-world gym videos with clutter and occlusion, and validating the isolated Azure Student backend candidate. The mobile app remains in active development alongside that work.
+The current version demonstrates the core product idea: upload a lifting video, analyze the movement, and return useful visual feedback. Current work is focused on completing the authenticated web beta and improving tracking reliability in real-world gym videos with clutter and occlusion. The mobile app remains in active development alongside that work.
 
 ## Repository structure
 

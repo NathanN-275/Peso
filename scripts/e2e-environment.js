@@ -1,4 +1,4 @@
-const { STUDENT_PROJECT, STUDENT_SUPABASE_URL } = require('./student-environment');
+const { STAGING_PROJECT, STAGING_SUPABASE_URL } = require('./staging-project');
 const { lstatSync, realpathSync, writeFileSync, existsSync } = require('node:fs');
 const { isAbsolute, resolve, relative, dirname, join } = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -26,7 +26,7 @@ function assertStagingE2EEnvironment(env, selected = binding) {
   if (env.PESO_E2E_ENV !== 'staging' || env.PESO_E2E_ALLOW_ADMIN_FIXTURES !== 'true') {
     throw new Error('Web E2E requires explicit staging administrative fixture authorization.');
   }
-  if (env.PESO_E2E_SUPABASE_URL !== STUDENT_SUPABASE_URL) {
+  if (env.PESO_E2E_SUPABASE_URL !== STAGING_SUPABASE_URL) {
     throw new Error('Administrative Web E2E fixtures must target the exact peso-staging Supabase project.');
   }
   const required = ['PESO_E2E_WEB_BASE_URL', 'PESO_E2E_SUPABASE_SERVICE_ROLE_KEY',
@@ -38,7 +38,7 @@ function assertStagingE2EEnvironment(env, selected = binding) {
       || !isStagingProject({ SITE_ID: env.PESO_E2E_SITE_ID }, selected)
       || selected.status !== 'private-config-verified'
       || selected.site_origin !== STAGING_WEB_ORIGIN || selected.api_url !== STAGING_API_ORIGIN
-      || selected.supabase_url !== STUDENT_SUPABASE_URL
+      || selected.supabase_url !== STAGING_SUPABASE_URL
       || selected.api_service_id !== 'srv-dbrrjqjrjlhs73cbn6b0'
       || selected.worker_service_id !== 'srv-dbrrjqjrjlhs73cbn6bg'
       || !/^[a-f0-9]{40}$/.test(env.PESO_E2E_SOURCE_SHA || '')) {
@@ -52,7 +52,7 @@ function assertStagingDeploymentIdentity(identity, env, selected = binding) {
   assertStagingE2EEnvironment(env, selected);
   const expected = { release_env: 'web-staging', site_id: selected.site_id,
     source_commit: env.PESO_E2E_SOURCE_SHA, site_origin: STAGING_WEB_ORIGIN,
-    api_url: STAGING_API_ORIGIN, supabase_url: STUDENT_SUPABASE_URL,
+    api_url: STAGING_API_ORIGIN, supabase_url: STAGING_SUPABASE_URL,
     api_service_id: selected.api_service_id, worker_service_id: selected.worker_service_id,
     private_media_enabled: selected.private_media_enabled };
   if (!identity || Object.entries(expected).some(([key, value]) => identity[key] !== value)) {
@@ -64,7 +64,7 @@ function recordStagingFixture(directory, kind, email) {
   assertPrivatePath(directory, true);
   const receipt = join(directory, `${kind}-${randomUUID()}`);
   const write = (stage, values) => writeFileSync(`${receipt}.${stage}.json`,
-    JSON.stringify({ projectRef: STUDENT_PROJECT, kind, email, ...values, recordedAt: new Date().toISOString() }) + '\n',
+    JSON.stringify({ projectRef: STAGING_PROJECT, kind, email, ...values, recordedAt: new Date().toISOString() }) + '\n',
     { flag: 'wx', mode: 0o600, flush: true });
   write('intent', {});
   return (userId) => write('created', { userId });
@@ -77,7 +77,7 @@ function assertStagingVerificationLink(value, callback) {
   } catch {
     throw new Error('Staging Auth returned an invalid verification link.');
   }
-  if (url.origin !== STUDENT_SUPABASE_URL || url.pathname !== '/auth/v1/verify'
+  if (url.origin !== STAGING_SUPABASE_URL || url.pathname !== '/auth/v1/verify'
       || url.username || url.password || url.hash
       || !['/app/login', '/app/reset'].includes(callback)
       || url.searchParams.getAll('redirect_to').length !== 1

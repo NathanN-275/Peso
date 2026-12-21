@@ -1,4 +1,5 @@
 """Check the inactive policy specimen without a workflow runner or provider."""
+import hashlib
 import json
 from pathlib import Path
 import unittest
@@ -14,7 +15,7 @@ class StagingLedgerReaderPolicy(unittest.TestCase):
         specimen = ROOT / "scripts/fixtures/staging-ledger-reader-policy.json"
         self.policy = json.loads(specimen.read_text())
 
-    def test_contract_is_inactive_and_uses_a_dedicated_binding(self):
+    def test_dedicated_binding_is_confined_to_reviewed_preview_source(self):
         self.assertIs(self.policy["live_settings_verified"], False)
         binding = self.policy["proposed_binding"]
         self.assertEqual(binding, {
@@ -26,9 +27,14 @@ class StagingLedgerReaderPolicy(unittest.TestCase):
         self.assertEqual(binding["pool_user"],
                          "peso_staging_ledger_reader.iseqgaewjpjcxrndibep")
         workflow_dir = ROOT / ".github/workflows"
-        self.assertTrue((workflow_dir / "staging-migration-preview.yml").is_file())
+        # GitHub controls the disabled state separately. Pin the existing
+        # dispatch-only source and forbid reuse in any other workflow.
+        preview = workflow_dir / "staging-migration-preview.yml"
+        self.assertEqual(hashlib.sha256(preview.read_bytes()).hexdigest(),
+                         "5f740628f5d9d710419ce869fd968fb60f08ec09fb540eab6b87972aeda49ba2")
+        self.assertNotIn(binding["pool_user"], preview.read_text())
         for path in workflow_dir.iterdir():
-            if path.suffix in {".yml", ".yaml"}:
+            if path != preview and path.suffix in {".yml", ".yaml"}:
                 with self.subTest(workflow=path.name):
                     text = path.read_text()
                     for value in binding.values():

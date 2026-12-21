@@ -8,15 +8,6 @@ const { buildEnvironment } = require('./netlify-build');
 const BETA_WEB_SERVICE_ID = 'srv-dak9ohfqj5pc73ac2ga0';
 const BETA_WORKER_SERVICE_ID = 'srv-dak9ohfqj5pc73ac2g8g';
 
-const approvedBinding = (apiUrl) => ({
-  schema_version: 1,
-  status: 'accepted',
-  api_url: apiUrl,
-  image_reference: `ghcr.io/nathann-275/peso-backend@sha256:${'a'.repeat(64)}`,
-  azure_deployment_outputs_sha256: 'b'.repeat(64),
-  source_workflow_run_id: '123456789',
-});
-
 const STAGING_API = 'https://peso-public-beta-staging-api-fixture.onrender.com';
 const acceptedRenderBetaBinding = (apiUrl = STAGING_API) => ({
   schema_version: 1,
@@ -122,35 +113,9 @@ test('release auth challenge URL rejects the wrong document or embedded paramete
   ]);
 });
 
-test('Student builds require the isolated database, Student API and exact challenge site', () => {
-  const apiUrl = 'https://peso-student-api.test.westus3.azurecontainerapps.io';
-  const env = {
-    PESO_RELEASE_ENV: 'student',
-    EXPO_PUBLIC_SUPABASE_URL: 'https://iseqgaewjpjcxrndibep.supabase.co',
-    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
-    EXPO_PUBLIC_TURNSTILE_SITE_KEY: 'test-site-key',
-    EXPO_PUBLIC_AUTH_CHALLENGE_URL: 'https://main--peso-webapp.netlify.app/auth/turnstile/',
-    EXPO_PUBLIC_PRODUCTION_BACKEND_URL: apiUrl,
-  };
-  const options = {studentApiBinding: approvedBinding(apiUrl)};
-  assert.deepEqual(validateReleaseEnv(env, options).errors, []);
-  assert.ok(validateReleaseEnv(env).errors.length, 'the tracked pending binding must block Student builds');
-  for (const [name, value] of Object.entries({
-    EXPO_PUBLIC_SUPABASE_URL: 'https://jfgiydtrskpqxyorvvbc.supabase.co',
-    EXPO_PUBLIC_AUTH_CHALLENGE_URL: 'https://peso-webapp.netlify.app/auth/turnstile/',
-    EXPO_PUBLIC_PRODUCTION_BACKEND_URL: 'https://production.example.com',
-  })) assert.ok(validateReleaseEnv({...env, [name]: value}, options).errors.length, name);
-  assert.ok(validateReleaseEnv({
-    ...env,
-    EXPO_PUBLIC_PRODUCTION_BACKEND_URL: 'https://peso-student-api.attacker.westus3.azurecontainerapps.io',
-    PESO_STUDENT_API_URL: 'https://peso-student-api.attacker.westus3.azurecontainerapps.io',
-  }, options).errors.length);
-  const centralUsApi = 'https://peso-student-api.test.centralus.azurecontainerapps.io';
-  assert.ok(validateReleaseEnv({
-    ...env,
-    EXPO_PUBLIC_PRODUCTION_BACKEND_URL: centralUsApi,
-  }, {studentApiBinding: approvedBinding(centralUsApi)}).errors.length);
-  assert.ok(validateReleaseEnv(env, {studentApiBinding: {status: 'pending'}}).errors.length);
+test('retired Student release targets fail closed', () => {
+  const result = validateReleaseEnv({ PESO_RELEASE_ENV: 'student' });
+  assert.ok(result.errors.includes('The Azure Student deployment is retired.'));
 });
 
 test('Render beta builds require peso-staging, the exact beta API, and the private main site', () => {

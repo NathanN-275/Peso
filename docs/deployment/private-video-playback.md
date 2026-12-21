@@ -71,7 +71,12 @@ required. The historical avatar normalizer failure remains unexplained.
 
 A changed video must be restored to a **new immutable object path**, not
 overwritten at the current key. Verify the restored object before atomically
-publishing the new video pointer. A browser playback revision derived from the
+publishing the selected playback pointer. The reader uses `playback_path`,
+then `storage_path`, then `original_storage_path`. A source-only update
+does not replace a still-selected derivative; replace or clear stale
+higher-priority pointers in the same publication transaction. Check both
+the ledger and the issued revision after recovery and rollback.
+A browser playback revision derived from the
 resolved object path is a cache identity, not a media credential or a content
 digest. Reusing or overwriting a path, including reusing a path from a prior
 publication during rollback, defeats the revision contract. Roll back to
@@ -79,9 +84,13 @@ known-good bytes on a newly verified immutable path. Never accept a revision
 chosen by an untrusted client as authorization or a Storage locator.
 
 Ship the revised browser issuer, reader, and strict web parser as one reviewed
-release. Keep private media disabled during any mixed-version rollout or
-rollback; the old browser playback URL must not silently recover by reading
-the unversioned path. Do not modify cookie scope, thumbnail/export/download
+release. Do not serve mismatched versions. If private media is already
+active, contain browser ingress before any split deploy or rollback, then
+restore only the matched pair or continue holding it private. Turning the
+backend feature flag off can restore legacy signed playback routes; it is not
+a fail-closed ingress control. For this source-only change, do not change the
+existing disabled setting or run any hosted deployment. The old browser
+playback URL must not silently recover by reading the unversioned path. Do not modify cookie scope, thumbnail/export/download
 paths, native transport, or the health-only pilot for this change. Approval
 to merge source does not enable private media. The exact normal first read
 with a warmed player, restoration bytes, browser Cache/Range behavior and

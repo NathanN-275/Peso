@@ -6,6 +6,12 @@ The decision supersedes earlier references to upload geography and reuse of the
 old Render pair.
 [Scope decision](../adr/0021-scope-us-ip-signup-and-replace-render-pair.md).
 
+## Azure Student retirement — December 20, 2026
+
+The [Azure Student deployment was retired](azure-student-retirement.md).
+Staging migration preview is disabled. Hosted migration verification and
+credential rotation evidence remain open.
+
 ## Dedicated staging checkpoint — November 18, 2026
 
 Nathan upgraded the owner-only Netlify staging team to Personal on November 18.

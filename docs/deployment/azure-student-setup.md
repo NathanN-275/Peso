@@ -1,5 +1,7 @@
 # Azure Student environment setup and acceptance
 
+> Historical only. The [Student deployment is retired](azure-student-retirement.md). Do not run these commands.
+
 This runbook deploys one non-production backend workload set in West US 3. It
 uses the existing `peso-student-centralus-rg`; that resource-group name and its
 Central US location are retained legacy bootstrap metadata. The existing

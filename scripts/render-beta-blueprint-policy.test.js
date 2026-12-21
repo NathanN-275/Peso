@@ -185,7 +185,7 @@ test('staging zero-pending preview never runs on PRs or reads the secret in setu
   assert.deepEqual(Object.keys(doc.jobs), ['preview']);
   const job = doc.jobs.preview;
   assert.equal(job.if, "github.event_name == 'workflow_dispatch' && github.repository == 'NathanN-275/Peso' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha");
-  assert.equal(job.environment, 'student');
+  assert.equal(job.environment, 'staging-ledger-preview');
   const [checkout, setup, check] = job.steps;
   assert.equal(job.steps.length, 3);
   assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
@@ -197,12 +197,12 @@ test('staging zero-pending preview never runs on PRs or reads the secret in setu
   assert.match(setup.run, /test "\$REVIEWED_MAIN_SHA" = "\$GITHUB_SHA"/);
   assert.match(setup.run, /psql_bin=\/usr\/lib\/postgresql\/16\/bin\/psql/);
   assert.match(setup.run, /"\$REVIEWED_PSQL_SHA256" "\$psql_bin" \| sha256sum --check --status/);
-  assert.equal(setup.env.REVIEWED_PSQL_SHA256, '${{ vars.STAGING_PSQL_SHA256 }}');
+  assert.equal(setup.env.REVIEWED_PSQL_SHA256, '${{ vars.STAGING_LEDGER_PSQL_SHA256 }}');
   assert.equal(setup.env.REVIEWED_MAIN_SHA, '${{ inputs.reviewed_main_sha }}');
   assert.ok(YAML.parse(workflow).on.pull_request.paths.includes('.github/workflows/staging-migration-preview.yml'));
   assert.match(workflow, /unittest discover -s scripts -p test_staging_migration_preview\.py/);
-  assert.equal(check.env.SUPABASE_DB_URL, '${{ secrets.SUPABASE_DB_URL }}');
-  assert.deepEqual(raw.match(/\$\{\{\s*secrets\.[^}]+\}\}/g), ['${{ secrets.SUPABASE_DB_URL }}']);
+  assert.equal(check.env.STAGING_LEDGER_READBACK_DB_URL, '${{ secrets.STAGING_LEDGER_READBACK_DB_URL }}');
+  assert.deepEqual(raw.match(/\$\{\{\s*secrets\.[^}]+\}\}/g), ['${{ secrets.STAGING_LEDGER_READBACK_DB_URL }}']);
   assert.match(check.run, /python3 -B scripts\/staging_migration_preview\.py/);
   assert.match(check.run, /--source f583a61114f7cd9285ae5cd830a3e9a6b6434955/);
   assert.doesNotMatch(raw, /upload-artifact|supabase db push|\|\s*tee|RENDER_API_KEY|set -x/);
