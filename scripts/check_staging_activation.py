@@ -1,0 +1,199 @@
+"""Compare sanitized staging receipts with a separately reviewed window. Offline only."""
+import argparse
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import json
+from pathlib import Path
+import re
+import sys
+
+from public_beta_budget_policy import ChargeSample, PROVIDERS, STOP_AT, evaluate
+
+CONFIG = Path(__file__).resolve().parents[1] / "config"
+# Published, owner-confirmed original static holding deploy; not a recreated ZIP.
+HOLDING = "6afbc190c9a060d455a54082"
+ROLES = ("api", "worker")
+MAX_AGE = timedelta(minutes=15)
+WINDOW_FIELDS = "start_utc end_utc duration_minutes ceiling_cents"
+SERVICE_FIELDS = "service_id database_url credential_project_ref auto_deploy state source_sha deploy_id"
+PROOFS = ("append_only_isolation_verified", "all_credential_sources_staging_only",
+          "protected_all_web_aliases", "anonymous_web_denied_owner_verified",
+          "api_policy_all_ingress_reviewed", "automatic_web_publication_off",
+          "rollback_selectable_and_compatible", "rollback_operator_and_stop_timer_ready",
+          "all_cost_sources_and_taxes_included", "window_cost_upper_bound_verified")
+
+
+class Blocked(ValueError):
+    """Safe, constant diagnostic; never includes input text."""
+
+
+def require(condition, reason):
+    if not condition:
+        raise Blocked(reason)
+
+
+def fields(record, names):
+    require(type(record) is dict and set(record) == set(names.split()), "Missing or unexpected fields.")
+
+
+def matches(value, pattern):
+    return type(value) is str and re.fullmatch(pattern, value) is not None
+
+
+def utc(value):
+    require(matches(value, r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"), "Use UTC seconds ending in Z.")
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def cents(value, positive=False):
+    require(type(value) is int and (value > 0 if positive else value >= 0) and value <= 10**9,
+            "Invalid integer cent amount.")
+    return Decimal(value) / 100
+
+
+def unique(items):
+    obj = dict(items)
+    require(len(items) == len(obj), "Duplicate field.")
+    return obj
+
+
+def read(path):
+    with path.open("rb") as stream:
+        data = stream.read(65537)
+    require(len(data) <= 65536, "Receipt too large.")
+    return json.loads(data, object_pairs_hook=unique)
+
+
+def check(plan, receipt, *, now, held=None):
+    b = read(CONFIG / "staging-web-release-binding.json")
+    r = read(CONFIG / "render-beta-release-binding.json")
+    p = read(CONFIG / "public-beta-owner-preferences.json")
+    old = read(CONFIG / "combined-web-release-binding.json")
+    ref = b["supabase_url"].removeprefix("https://").removesuffix(".supabase.co")
+    require(b["status"] == "private-config-verified" and r["status"] == "accepted"
+            and matches(ref, r"[a-z]{20}") and ref != p["supabase_project_ref"]
+            and p["monthly_budget_usd"] == STOP_AT and b["site_origin"] == "https://staging.usepeso.com"
+            and b["api_url"] == "https://api-staging.usepeso.com" and b["site_name"] == "peso-staging-web"
+            and b["site_id"] != old["site_id"] and b["api_service_id"] != b["worker_service_id"]
+            and all(b[k] == r[k] and b[k] not in (old["api_service_id"], old["worker_service_id"])
+                    for k in ("api_service_id", "worker_service_id")), "Conflicting staging bindings.")
+    fields(plan, "source_sha window rollback")
+    fields(receipt, "phase observed_utc target_sha window web api_origin services proofs budget runtime")
+    sha = plan["source_sha"]
+    require(matches(sha, "[a-f0-9]{40}") and sha == receipt["target_sha"], "Target SHA mismatch.")
+    for w in (plan["window"], receipt["window"]):
+        fields(w, WINDOW_FIELDS)
+        require(type(w["duration_minutes"]) is int and w["duration_minutes"] > 0, "Invalid duration.")
+        cents(w["ceiling_cents"], positive=True)
+    window = plan["window"]
+    require(window == receipt["window"], "Window differs from independently recorded terms.")
+    start, end = (utc(window[k]) for k in ("start_utc", "end_utc"))
+    require(start <= now < end and (end - start).total_seconds() == 60 * window["duration_minutes"]
+            and start.strftime("%Y-%m") == end.strftime("%Y-%m"), "Not within exact same-month window.")
+    observed = utc(receipt["observed_utc"])
+    require(start <= observed <= now and now - observed <= MAX_AGE, "Readbacks stale or outside window.")
+    phase = receipt["phase"]
+    require(phase in ("held", "running", "restored"), "Unknown phase.")
+    if phase != "held":
+        require(type(held) is dict and held.get("phase") == "held", "Original holding receipt required.")
+        # Validate at its own capture time; the running/restored readback is still checked at wall time.
+        held_at = utc(held["observed_utc"])
+        require(held_at <= observed, "Holding baseline is newer than the readback.")
+        check(plan, held, now=held_at)
+    else:
+        require(held is None, "Unexpected predecessor.")
+    if phase != "restored":
+        require(end - now > timedelta(minutes=10), "Leave containment and worker shutdown time.")
+    baseline = plan["rollback"]
+    fields(baseline, "holding_deploy api worker")
+    require(baseline["holding_deploy"] == HOLDING, "Unexpected holding deploy.")
+    web = receipt["web"]
+    fields(web, "site_id origin deploy_id")
+    require(web["site_id"] == b["site_id"] and web["origin"] == b["site_origin"]
+            and receipt["api_origin"] == b["api_url"], "Staging web/API identity mismatch.")
+    # This compute window never publishes a web artifact. A later approved web window is separate.
+    require(web["deploy_id"] == HOLDING, "Holding deploy changed.")
+    services = receipt["services"]
+    fields(services, "api worker")
+    for role in ROLES:
+        s, base = services[role], baseline[role]
+        fields(base, "source_sha deploy_id")
+        require(matches(base["source_sha"], "[0-9a-f]{40}") and matches(base["deploy_id"], "dep-[a-z0-9]{20}"),
+                "Invalid captured rollback target.")
+        changed_restore_id = phase == "restored" and type(s) is dict and s.get("deploy_id") != base["deploy_id"]
+        fields(s, SERVICE_FIELDS + (" rollback_lineage" if changed_restore_id else ""))
+        if changed_restore_id:
+            lineage = s["rollback_lineage"]
+            fields(lineage, "target_deploy_id provider_artifact_identity_matched effective_settings_restored")
+            require(matches(s["deploy_id"], "dep-[a-z0-9]{20}")
+                    and lineage["target_deploy_id"] == base["deploy_id"]
+                    and lineage["provider_artifact_identity_matched"] is True
+                    and lineage["effective_settings_restored"] is True,
+                    "Replacement rollback deployment lacks verified baseline lineage.")
+        if s["deploy_id"] == base["deploy_id"]:
+            require(s["source_sha"] == base["source_sha"], "A retained deployment cannot change source.")
+        require(s["service_id"] == b[role + "_service_id"] and s["database_url"] == b["supabase_url"]
+                and s["credential_project_ref"] == ref and s["auto_deploy"] is False,
+                "Service, project, credential scope or deploy mode mismatch.")
+        if phase == "running":
+            require(s["state"] == "running" and s["source_sha"] == sha
+                    and matches(s["deploy_id"], "dep-[a-z0-9]{20}"), "Candidate deployment not established.")
+        else:
+            require(s["state"] == "suspended" and s["source_sha"] == base["source_sha"]
+                    and (changed_restore_id or s["deploy_id"] == base["deploy_id"]),
+                    "Original suspended rollback baseline not matched.")
+    for pair in (services, baseline):
+        require(pair["api"]["deploy_id"] != pair["worker"]["deploy_id"], "Distinct deployment IDs required.")
+    if phase in ("running", "restored"):
+        require(all(services[a]["deploy_id"] != baseline[c]["deploy_id"]
+                    for a, c in (("api", "worker"), ("worker", "api"))),
+                "A retained deployment cannot change service.")
+    proofs = receipt["proofs"]
+    fields(proofs, " ".join(PROOFS))
+    require(all(proofs[k] is True for k in PROOFS), "Missing independent scope, protection, rollback or budget evidence.")
+    runtime = receipt["runtime"]
+    if phase == "running":
+        fields(runtime, "owner_api_allowed anonymous_api_denied wrong_owner_denied direct_origin_protection_verified")
+        require(all(v is True for v in runtime.values()), "Running API authorization not established.")
+    else:
+        require(runtime is None, "Runtime results do not belong to a suspended service.")
+    budget = receipt["budget"]
+    fields(budget, "providers other_monthly_cents reserve_cents incremental_max_cents")
+    fields(budget["providers"], " ".join(PROVIDERS))
+    samples = []
+    for name, item in budget["providers"].items():
+        fields(item, "month observed_utc actual_cents projected_cents")
+        at = utc(item["observed_utc"])
+        require(at <= observed, "Billing sample newer than receipt.")
+        samples.append(ChargeSample(name, item["month"], at, cents(item["actual_cents"]), cents(item["projected_cents"])))
+    monthly = evaluate(samples, now=now).projected_usd + cents(budget["other_monthly_cents"])
+    extra = cents(budget["incremental_max_cents"], positive=True)
+    ceiling = cents(window["ceiling_cents"], positive=True)
+    require(extra <= ceiling, "Window upper bound exceeds approved ceiling.")
+    total = monthly + ceiling + cents(budget["reserve_cents"], positive=True)
+    require(total < STOP_AT, "All-in forecast reaches monthly stop threshold.")
+    return {"receipt_phase": phase, "all_in_bound_usd": str(total.quantize(Decimal(".01"))),
+            "provider_verified": False, "authorization_granted": False, "upload_or_analysis_proven": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("window", type=Path)
+    parser.add_argument("readback", type=Path)
+    parser.add_argument("--held", type=Path, help="Original, unchanged held receipt for running/restored")
+    args = parser.parse_args()
+    try:
+        result = check(read(args.window), read(args.readback), now=datetime.now(timezone.utc),
+                       held=read(args.held) if args.held else None)
+    except Blocked as error:
+        print(f"Blocked: {error}", file=sys.stderr)
+        return 1
+    except (ValueError, TypeError, KeyError, OverflowError, OSError, RecursionError):
+        print("Blocked: staging receipt is incomplete, inconsistent or outside the window.", file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
