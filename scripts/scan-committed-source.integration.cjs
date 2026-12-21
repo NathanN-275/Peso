@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 
 const script = path.join(__dirname, 'scan-committed-source.js');
-const reviewedFiles = ["backend/tests/test_private_media_grants_postgres.py", "config/combined-web-release-binding.json", "scripts/release-env.test.js", "supabase/migrations/20261026173152_private_media_provider_session_decision.sql"];
+const reviewedFiles = ["backend/tests/test_private_media_grants_postgres.py", "config/combined-web-release-binding.json", "supabase/migrations/20261026173152_private_media_provider_session_decision.sql"];
 const original = new Map(reviewedFiles.map(file => {
   const result = spawnSync('git', ['show', `HEAD:${file}`], { cwd: path.join(__dirname, '..') });
   assert.equal(result.status, 0);
@@ -90,19 +90,19 @@ test('CLI accepts only reviewed non-secret findings while preserving raw failure
   const scan = scanFixture(t);
   assert.equal(scan.result.status, 0);
   assert.equal(scan.coverage.scannerExitCode, 1);
-  assert.equal(scan.coverage.findingCount, 4);
+  assert.equal(scan.coverage.findingCount, 3);
   assert.equal(scan.coverage.outcome, 'findings');
   assert.ok(scan.coverage.scannedBytes > 0);
   assert.equal(scan.policy.sourceSha, scan.sha);
   assert.equal(scan.policy.outcome, 'accepted-with-reviewed-nonsecret-findings');
   assert.equal(scan.policy.exitCode, 0);
-  assert.equal(scan.policy.classifiedCount, 4);
+  assert.equal(scan.policy.classifiedCount, 3);
   assert.equal(scan.policy.blockingCount, 0);
   assert.equal(scan.policy.findingsSha256, scan.coverage.findingsSha256);
   assert.equal(createHash('sha256').update(fs.readFileSync(path.join(scan.directory, 'policy.json'))).digest('hex'),
     scan.coverage.policySha256);
-  assert.equal(scan.policy.reviewedOccurrences.length, 7);
-  assert.deepEqual(scan.policy.findings.map(f => [f.file, f.classification]).sort(), reviewedFiles.map(file => [file, file.includes('release-env') || file.includes('combined-web') ? 'reviewed-public-resource-id' : 'reviewed-public-source-revision']).sort());
+  assert.equal(scan.policy.reviewedOccurrences.length, 6);
+  assert.deepEqual(scan.policy.findings.map(f => [f.file, f.classification]).sort(), reviewedFiles.map(file => [file, file.includes('combined-web') ? 'reviewed-public-resource-id' : 'reviewed-public-source-revision']).sort());
   for (const name of ['coverage.json', 'findings.json', 'policy.json']) {
     assert.doesNotMatch(fs.readFileSync(path.join(scan.directory, name), 'utf8'), /"(?:Secret|Match)"/);
   }
@@ -126,10 +126,10 @@ const controls = [
   ['public ID copied to unreviewed path', files => files.set('other/config.json', original.get(bindingFile))],
   ['public ID used in credential field', files => files.set(bindingFile, files.get(bindingFile).replace('api_service_id', 'api_key'))],
   ['unrelated byte change to reviewed file', files => files.set(bindingFile, files.get(bindingFile) + '\n')],
-  ['credential elsewhere in test file', files => files.set(releaseTestFile, files.get(releaseTestFile) + '\nconst api_key = "' + githubToken() + '";\n')],
+  ['credential elsewhere in test file', files => files.set(releaseTestFile, '// Unreviewed test file\n' + '\nconst api_key = "' + githubToken() + '";\n')],
 ];
 const sourceRevision = '4eee58f296d9698a1c2c0ae14d7a0b379c7622d3';
-for (const file of reviewedFiles.filter(file => file !== bindingFile && file !== releaseTestFile)) {
+for (const file of reviewedFiles.filter(file => file !== bindingFile)) {
   for (const [label, transform] of [
     ['credential replacement', bytes => bytes.replace(sourceRevision, githubToken())],
     ['different source revision', bytes => bytes.replace(sourceRevision, sourceRevision.slice(0, -1) + '4')],
@@ -162,7 +162,7 @@ test('CLI blocks unsupported metadata, decoded tags and duplicate occurrences', 
     assert.equal(scan.result.status, 1);
     assert.ok(scan.policy.blockingCount > 0);
     assert.equal(scan.coverage.scannerExitCode, 1);
-    assert.equal(scan.policy.rawFindingCount, change.duplicate ? 5 : 4);
+    assert.equal(scan.policy.rawFindingCount, change.duplicate ? 4 : 3);
   }
 });
 
@@ -170,8 +170,8 @@ test('CLI retains raw finding count and fails closed on malformed finding metada
   const scan = scanFixture(t, null, { appendNull: true });
   assert.equal(scan.result.status, 1);
   assert.equal(scan.coverage.scannerExitCode, 1);
-  assert.equal(scan.coverage.findingCount, 5);
-  assert.equal(scan.policy.rawFindingCount, 5);
+  assert.equal(scan.coverage.findingCount, 4);
+  assert.equal(scan.policy.rawFindingCount, 4);
   assert.equal(scan.policy.outcome, 'error');
   assert.equal(scan.policy.exitCode, 1);
 });
@@ -182,8 +182,8 @@ test('CLI classifies archived committed bytes, not modified local files', t => {
   });
   assert.equal(scan.result.status, 0);
   assert.equal(scan.policy.outcome, 'accepted-with-reviewed-nonsecret-findings');
-  assert.equal(scan.policy.classifiedCount, 4);
-  assert.equal(scan.policy.rawFindingCount, 4);
+  assert.equal(scan.policy.classifiedCount, 3);
+  assert.equal(scan.policy.rawFindingCount, 3);
 });
 
 test('CLI reports a genuinely clean snapshot without using any classification', t => {
@@ -209,9 +209,9 @@ test('CLI rejects missing or unsupported reviewed classification constants', t =
       return source.replace(original, replacement);
     });
     assert.equal(scan.result.status, 1);
-    assert.equal(scan.policy.classifiedCount, 3);
+    assert.equal(scan.policy.classifiedCount, 2);
     assert.equal(scan.policy.blockingCount, 1);
-    assert.equal(scan.policy.rawFindingCount, 4);
+    assert.equal(scan.policy.rawFindingCount, 3);
   }
 });
 
@@ -224,8 +224,8 @@ test('CLI accepts the exact verified staging occurrence while retaining raw find
   const scan = scanFixture(t, files => files.set(stagingBindingFile, stagingBinding));
   assert.equal(scan.result.status, 0, JSON.stringify(scan.policy.findings));
   assert.equal(scan.coverage.scannerExitCode, 1);
-  assert.equal(scan.policy.classifiedCount, 6);
-  assert.equal(scan.policy.rawFindingCount, 6);
+  assert.equal(scan.policy.classifiedCount, 5);
+  assert.equal(scan.policy.rawFindingCount, 5);
   assert.equal(scan.policy.blockingCount, 0);
   assert.ok(scan.policy.findings.some(f => f.file === stagingBindingFile
     && f.classification === 'reviewed-public-resource-id'));
@@ -251,8 +251,8 @@ test('CLI blocks unsupported fingerprint classifications without losing the ID f
   const scan = scanFixture(t, files => files.set(stagingBindingFile, stagingBinding), null, null,
     source => source.replace('"classification": "reviewed-public-key-fingerprint"', '"classification": "unsupported-fingerprint"'));
   assert.equal(scan.result.status, 1);
-  assert.equal(scan.policy.rawFindingCount, 6);
-  assert.equal(scan.policy.classifiedCount, 5);
+  assert.equal(scan.policy.rawFindingCount, 5);
+  assert.equal(scan.policy.classifiedCount, 4);
   assert.equal(scan.policy.blockingCount, 1);
 });
 

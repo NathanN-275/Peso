@@ -64,16 +64,6 @@ const REVIEWED_OCCURRENCES = [
     "classification": "reviewed-public-resource-id"
   },
   {
-    "file": "scripts/release-env.test.js",
-    "line": 221,
-    "startColumn": 6,
-    "endColumn": 47,
-    "fileSha256": "e62f6f14366eca3a359c39751d66983c5012f5612098030c423819b65d585ce3",
-    "lineSha256": "3057af47f29c1e45a9b0f25135916d359468fdaad7ea6d96721d3d51deebc36a",
-    "redactedMatch": "api_service_id: 'REDACTED'",
-    "classification": "reviewed-public-resource-id"
-  },
-  {
     "file": "supabase/migrations/20261026173152_private_media_provider_session_decision.sql",
     "line": 48,
     "startColumn": 12,
