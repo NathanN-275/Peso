@@ -1,0 +1,25 @@
+{
+  "live_settings_verified": false,
+  "proposed_binding": {
+    "environment": "staging-ledger-preview",
+    "secret": "STAGING_LEDGER_READBACK_DB_URL",
+    "psql_digest_variable": "STAGING_LEDGER_PSQL_SHA256",
+    "pool_user": "peso_staging_ledger_reader.iseqgaewjpjcxrndibep"
+  },
+  "required_before_separate_live_approval": {
+    "allowed_branches": ["main"],
+    "allowed_tags": [],
+    "require_independent_reviewer": true,
+    "allow_self_review": false,
+    "allow_admin_bypass": false,
+    "verify_staging_role_grants": true,
+    "verify_runner_psql_provenance": true
+  },
+  "expected_synthetic_result": {
+    "evidence": "synthetic_ledger_contract",
+    "matched_rows": 52,
+    "hosted_readback": false,
+    "migration_dry_run": false,
+    "approval_granted": false
+  }
+}
