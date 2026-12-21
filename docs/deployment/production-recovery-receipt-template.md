@@ -18,6 +18,23 @@ Before apply, reserve measured time for apply, readback, and safe containment in
 
 Before cutover, measure the approved export/copy/second-device verification and required checks against the shorter of full-freeze + 60 minutes and the approved deadline. Reserve explicit time to stop safely. Complete the long signed/resumable drains before starting this freshness clock; never infer terminal work from a timer or lack of traffic. Never treat this checklist as permission to freeze, create/read a protected backup, restore, apply migrations, or deploy.
 
+## Restored media delivery | blocking acceptance
+
+For the separately approved real Storage rehearsal, first warm owner A's
+normal playback or download path with old synthetic bytes for a clip. Restore
+a different verified fixture for that logical clip. On the first normal owner
+read after recovery, the app must resolve to the restored bytes; verify the hash
+and that owner B remains denied. A production version-bound URL issued by normal
+lookup is acceptable. A test-only cache nonce, retry that bypasses a stale
+result, or administrative read is not evidence for the normal owner read.
+
+Additionally verify the object independently with a fresh Storage read. If
+that checksum passes but the normal app route serves stale bytes, record
+“Storage restored; app delivery blocked” and hold. The November 8 rehearsal's
+first owner read mismatched; subsequent cache-bypassing reads passed. The cause
+was not established. Do not promote timing or administrative checks to browser
+acceptance.
+
 ## Cutover timing worksheet | planning only
 
 Use the earlier of the fresh-evidence deadline (verified full freeze + 60
@@ -94,3 +111,19 @@ it is not a license to drop or restore over production. Do not use these
 single-run times as the maintenance-window estimate. Keep the next
 representative isolated rehearsal and any protected-copy verification under
 their own approvals.
+
+### December 20 encrypted file-copy rehearsal, same Mac only
+
+A temporary recipient key sealed a synthetic archive with authenticated
+encryption. The receiver scratch directory matched the copied encrypted digest
+before decryption; the archive checker matched all six fixture SQL entries and
+12 file hashes. The test restored 84,424,657 payload bytes: two generated H.264
+clips verified by FFprobe and ten synthetic bulk fixtures. Elapsed seconds:
+pack 2.377, encrypt 0.653, copy and encrypted digest 0.455, decrypt 0.536,
+archive verification 0.625, file restore and media probe 0.664. Scratch files
+and the fixture key were removed.
+
+This verifies a local archive round-trip and file restoration only. No second
+device, protected drive, real key custody, hosted Storage, playback route,
+network throughput, or production restore was tested. The temporary OpenSSL
+format is not a production encryption or key-management decision.
