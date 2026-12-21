@@ -112,7 +112,7 @@ def verify_evidence(names, before, dry_run, after):
   require(lines == DRY_RUN_LINES, "unexpected_dry_run_result")
   return {"applied": 52, "pending": 0, "ledger_unchanged": True, "approval_granted": False}
 
-STAGING_ROLE = "postgres.iseqgaewjpjcxrndibep"
+STAGING_ROLE = "peso_staging_ledger_reader.iseqgaewjpjcxrndibep"
 STAGING_HOST = "aws-0-us-west-2.pooler.supabase.com"
 STAGING_CA_SHA256 = "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7"
 READ_HISTORY = (
@@ -178,7 +178,7 @@ def validated_history(result):
   identity = parse_json(result.stdout)
   require(type(identity) is dict and set(identity) == {
     "database", "owner", "default_read_only", "transaction_read_only", "history",
-  } and identity["database"] == "postgres" and identity["owner"] == "postgres"
+  } and identity["database"] == "postgres" and identity["owner"] == "peso_staging_ledger_reader"
       and identity["default_read_only"] == "on" and identity["transaction_read_only"] == "on",
       "staging_session_not_verified_read_only")
   return json.dumps(identity["history"])
@@ -247,7 +247,7 @@ def main(argv=None):
   opts = p.parse_args(argv)
   try:
     require(opts.cli.is_absolute() and opts.psql.is_absolute(), "invalid_executable_path")
-    secret = os.environ.pop("SUPABASE_DB_URL", None)
+    secret = os.environ.pop("STAGING_LEDGER_READBACK_DB_URL", None)
     report = run_preview(Path(__file__).resolve().parents[1],source=opts.source,cli=opts.cli,
                          psql=opts.psql,ca=opts.ca,secret=secret)
   except Blocked as e:

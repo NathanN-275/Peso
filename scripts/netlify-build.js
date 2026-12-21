@@ -36,7 +36,7 @@ function buildEnvironment(env, binding = combinedBinding, staging = stagingBindi
   if (env.SITE_ID === APP_SITE_ID && env.CONTEXT === 'branch-deploy' && env.BRANCH === 'main') {
     const { RENDER_BETA_WEB_ORIGIN, approvedRenderBetaApi, loadRenderBetaBinding } = require('./release-env');
     return { ...env, PESO_RELEASE_ENV: 'render-beta',
-      EXPO_PUBLIC_SUPABASE_URL: require('./student-environment').STUDENT_SUPABASE_URL,
+      EXPO_PUBLIC_SUPABASE_URL: require('./staging-project').STAGING_SUPABASE_URL,
       EXPO_PUBLIC_PRODUCTION_BACKEND_URL: approvedRenderBetaApi(loadRenderBetaBinding()),
       EXPO_PUBLIC_AUTH_CHALLENGE_URL: `${RENDER_BETA_WEB_ORIGIN}/auth/turnstile/`,
       EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED: 'false' };

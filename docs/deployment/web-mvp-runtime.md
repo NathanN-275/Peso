@@ -18,9 +18,9 @@ the omitted adapter. The existing offline media runtime gate additionally checks
 that Azure packages and the adapter are absent. The legacy development/Student
 image, resources and data remain outside the MVP release path.
 
-Historical Student image publishing is manual-only, so main-branch MVP pushes
-do not build Azure infrastructure or publish its separate image. Existing Azure
-resources and their budget controls remain outside this release.
+The [Student deployment](azure-student-retirement.md) is retired. The
+`student` runtime profile on Render still enforces staging project isolation.
+It has no dependency on the former GitHub environment.
 
 The required container-security job and Render candidate validation build this
 MVP Dockerfile. Non-root execution, read-only offline runtime, native inference,

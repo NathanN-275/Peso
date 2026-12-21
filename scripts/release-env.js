@@ -16,10 +16,6 @@ const TURNSTILE_TEST_SITE_KEYS = new Set([
   '2x00000000000000000000BB',
   '3x00000000000000000000FF',
 ]);
-const STUDENT_API_BINDING_PATH = require('node:path').resolve(
-  __dirname,
-  '../config/student-api-release-binding.json'
-);
 const RENDER_BETA_BINDING_PATH = require('node:path').resolve(
   __dirname,
   '../config/render-beta-release-binding.json'
@@ -53,34 +49,11 @@ function isExactAuthChallengeUrl(value) {
   }
 }
 
-function loadStudentApiBinding() {
-  try {
-    return JSON.parse(require('node:fs').readFileSync(STUDENT_API_BINDING_PATH, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
 function loadRenderBetaBinding() {
   try {
     return JSON.parse(require('node:fs').readFileSync(RENDER_BETA_BINDING_PATH, 'utf8'));
   } catch {
     return null;
-  }
-}
-
-function approvedStudentApi(binding) {
-  if (!binding || binding.schema_version !== 1 || binding.status !== 'accepted' ||
-      !/^ghcr\.io\/nathann-275\/peso-backend@sha256:[a-f0-9]{64}$/.test(binding.image_reference ?? '') ||
-      !/^[a-f0-9]{64}$/.test(binding.azure_deployment_outputs_sha256 ?? '') ||
-      !/^[1-9][0-9]*$/.test(binding.source_workflow_run_id ?? '')) return '';
-  try {
-    const api = new URL(binding.api_url);
-    const hostname = /^peso-student-api\.[a-z0-9-]+\.westus3\.azurecontainerapps\.io$/;
-    return api.protocol === 'https:' && !api.port && api.origin === binding.api_url &&
-      hostname.test(api.hostname) ? api.origin : '';
-  } catch {
-    return '';
   }
 }
 
@@ -106,7 +79,6 @@ function approvedRenderBetaApi(binding) {
 }
 
 function validateReleaseEnv(environment, {
-  studentApiBinding = loadStudentApiBinding(),
   renderBetaBinding = loadRenderBetaBinding(),
   combinedBinding = require('../config/combined-web-release-binding.json'),
   stagingBinding = require('../config/staging-web-release-binding.json'),
@@ -141,28 +113,13 @@ function validateReleaseEnv(environment, {
   }
 
   if (releaseEnvironment === 'student') {
-    const { STUDENT_SUPABASE_URL, STUDENT_ORIGIN } = require('./student-environment');
-    const expectedStudentApi = approvedStudentApi(studentApiBinding);
-    if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== STUDENT_SUPABASE_URL) {
-      errors.push('Student website must use the permanent peso-staging Supabase project.');
-    }
-    try {
-      const api = new URL(clean(environment.EXPO_PUBLIC_PRODUCTION_BACKEND_URL));
-      const challenge = new URL(challengeUrl);
-      if (!expectedStudentApi || api.origin !== expectedStudentApi ||
-          api.origin !== clean(environment.EXPO_PUBLIC_PRODUCTION_BACKEND_URL) || api.protocol !== 'https:' ||
-          api.port || challenge.origin !== STUDENT_ORIGIN) {
-        throw new Error('invalid Student endpoint');
-      }
-    } catch {
-      errors.push('Student website must use the exact approved Student API and test-site challenge origin.');
-    }
+    errors.push('The Azure Student deployment is retired.');
   }
 
   if (releaseEnvironment === 'render-beta') {
-    const { STUDENT_SUPABASE_URL } = require('./student-environment');
+    const { STAGING_SUPABASE_URL } = require('./staging-project');
     const expectedRenderBetaApi = approvedRenderBetaApi(renderBetaBinding);
-    if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== STUDENT_SUPABASE_URL) {
+    if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== STAGING_SUPABASE_URL) {
       errors.push('Render beta website must use the permanent peso-staging Supabase project.');
     }
     if (clean(environment.EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED) !== 'false') {
@@ -262,8 +219,6 @@ if (require.main === module) {
 module.exports = {
   RENDER_BETA_WEB_ORIGIN,
   approvedRenderBetaApi,
-  approvedStudentApi,
   loadRenderBetaBinding,
-  loadStudentApiBinding,
   validateReleaseEnv,
 };
