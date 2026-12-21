@@ -43,7 +43,7 @@ function fixture() {
   (fn, delay) => { const timer = { fn, delay, cleared: false }; timers.push(timer); return timer; }, t => { if (t) t.cleared = true; });
   const render = () => { cursor = 0; const value = module.exports.WebAnalysisActivityProvider({ children: null }).props.value;
     for (const effect of effects.splice(0)) effect(); return value; };
-  return { render, timers, get calls() { return calls; }, respond: value => { response = value; },
+  return { render, timers, localStorage: window.localStorage, get calls() { return calls; }, respond: value => { response = value; },
     visibility: value => { document.visibilityState = value; listeners.get('visibilitychange')?.(); },
     next: async () => { const timer = timers.find(t => !t.cleared); assert.ok(timer, 'active polling timer'); timer.cleared = true; await timer.fn(); await tick(); },
     unmount: () => slots.forEach(slot => slot.cleanup?.()),
@@ -69,4 +69,27 @@ test('hidden work stops polling and returning to the page refreshes it', async (
   const f = fixture(); f.respond([activity('one', 'pose')]); f.render(); await tick(); f.render(); await tick(); f.render();
   f.visibility('hidden'); f.render(); assert.equal(f.timers.filter(t => !t.cleared).length, 0);
   f.respond([activity('one', 'ready')]); f.visibility('visible'); f.render(); await tick(); assert.equal(f.render().items[0].stage, 'ready'); f.unmount();
+});
+
+test('local storage failures do not interrupt submission, polling or removal', async () => {
+  const f = fixture();
+  f.localStorage.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  f.localStorage.removeItem = () => { throw new DOMException('Blocked', 'SecurityError'); };
+  f.render();
+  await tick();
+  const value = f.render();
+  assert.equal(value.error, null);
+  value.recordQueued({ videoId: 'one', jobId: 'one', status: 'queued' });
+  f.respond([activity('one', 'pose')]);
+  assert.equal(f.render().items[0].stage, 'queued');
+  await tick();
+  assert.equal(f.render().items[0].stage, 'pose');
+  f.respond([activity('one', 'ready')]);
+  await f.next();
+  const ready = f.render();
+  assert.equal(ready.items[0].stage, 'ready');
+  assert.equal(ready.error, null);
+  ready.removeActivity('one');
+  assert.deepEqual(f.render().items, []);
+  f.unmount();
 });
