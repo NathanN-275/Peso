@@ -181,6 +181,25 @@ unreachable, the runner cannot enforce a new stop and exits with a failure;
 investigate the current intake state immediately. An already stopped intake
 remains stopped. Existing accepted uploads and analysis continue after a stop.
 
+## Accepted-work cost and rollback rehearsal | review only
+
+[Render's build-pipeline spend limit](https://render.com/docs/build-pipeline#setting-a-spend-limit)
+covers pipeline minutes, not running instances or [outbound bandwidth](https://render.com/docs/outbound-bandwidth).
+A closed upload gate does not cap the cost of finishing accepted work.
+
+| Rehearsal case | Evidence and pass condition |
+| --- | --- |
+| Full permitted backlog at cutoff; next monitor run missing | Use synthetic reservations at the reviewed count and byte limits, plus any already-admitted jobs and finalizers. Count actual terminal completions and verify new intake is blocked, accepted work can finish, and retries cannot reopen admission. Bound paid instance time through drain, retries, shutdown and rollback. Bound egress per provider and destination, including retransmissions and provider-to-provider transfers. Include storage retention, other charges, and taxes using fresh price and billing-cycle evidence. Add this work not yet counted to the conservative monthly projection without double counting. Require a positive reserve below the $50 all-in cap; missing limits, measurements or billing evidence are a no-go. Verify the actual holding state separately; closing intake is not shutting down a billed instance. |
+
+Before the rehearsal, reserve measured time for safe containment and rollback,
+including readback, and calculate the latest start/continue decision as the
+earlier applicable deadline minus the remaining work and that reserve. At
+that point stop starting new steps if the estimates slip. Do not terminate
+accepted uploads to save budget or reopen against an uncertain schema; use
+only the separately approved containment plan. This row is acceptance design,
+not a completed rehearsal or authorization to activate a monitor, spend,
+resume a service, shut down writers, or deploy.
+
 ## Hosted acceptance before activation
 
 1. In the approved staging media window, verify the API and Supabase project
