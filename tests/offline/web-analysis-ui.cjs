@@ -152,6 +152,23 @@ async function main() {
       await page.getByRole('link', { name: 'Saved Lifts', exact: true }).click();
       await page.getByRole('radio', { name: 'Grid View', exact: true }).click();
       await page.getByRole('img', { name: 'Video preview', exact: true }).waitFor();
+      // A rejected delete preserves selection. A confirmed delete survives a failed reload.
+      const deletion = 'https://api.fixture.test/saved-lifts/delete';
+      await page.route(deletion, route => route.fulfill({ status: 503, json: { detail: 'Delete unavailable' } }), { times: 1 });
+      await page.getByRole('button', { name: 'Select lifts', exact: true }).click();
+      const selectedLift = page.getByRole('checkbox', { name: /^Squat,/ });
+      await selectedLift.click();
+      const remove = page.getByRole('button', { name: 'Delete', exact: true });
+      page.once('dialog', dialog => dialog.accept());
+      await remove.click();
+      await page.getByText('Delete unavailable', { exact: true }).waitFor();
+      await expect(selectedLift).toBeChecked();
+      await page.route(deletion, route => route.fulfill({ json: { deleted_lift_ids: [one], deleted_count: 1 } }), { times: 1 });
+      await page.route('https://api.fixture.test/videos/saved', route => route.fulfill({ status: 503, json: { detail: 'Library unavailable' } }), { times: 1 });
+      page.once('dialog', dialog => dialog.accept());
+      await remove.click();
+      await page.getByText('Library unavailable', { exact: true }).waitFor();
+      await expect(page.getByRole('link', { name: /^Squat,/ })).toHaveCount(0);
       await page.goto(base + `/app/review/${one}`);
       const play = page.getByRole('button', { name: 'Play video', exact: true });
       await play.waitFor({ timeout: 10000 }).catch(async error => { console.error(JSON.stringify({ requests, body: await page.locator('body').innerText(), errors })); throw error; }); await play.click();

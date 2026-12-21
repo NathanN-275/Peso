@@ -8,6 +8,7 @@ import os
 import queue
 import signal
 import socket
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -152,7 +153,10 @@ class InlineAnalysisRunner:
     return AnalysisRunOutcome(True)
 
 
-def _run_analysis_child(video_id: str, job_id: str, worker_id: str, attempt_count: int, messages: Any, startup: Any) -> None:
+def _run_analysis_child(
+  video_id: str, job_id: str, worker_id: str, attempt_count: int,
+  messages: Any, startup: Any, deadline: float | None = None,
+) -> None:
   if os.name == "posix":
     os.setsid()
   messages.put({"type": "ready", "pid": os.getpid(),
@@ -170,7 +174,10 @@ def _run_analysis_child(video_id: str, job_id: str, worker_id: str, attempt_coun
     messages.put({"type": "stage", "stage": stage, "job_id": job_id})
 
   try:
-    analyze_video(video_id, job_id=job_id, worker_id=worker_id, attempt_count=attempt_count, progress_callback=report_stage)
+    analyze_video(
+      video_id, job_id=job_id, worker_id=worker_id, attempt_count=attempt_count,
+      progress_callback=report_stage, worker_deadline=deadline,
+    )
   except BaseException as error:
     messages.put({
       "type": "failed",
@@ -180,6 +187,27 @@ def _run_analysis_child(video_id: str, job_id: str, worker_id: str, attempt_coun
     })
   else:
     messages.put({"type": "completed", "job_id": job_id})
+
+
+def _signal_owned_group(process: multiprocessing.Process, group: int, sig: int) -> None:
+  # macOS can return EPERM while the child and orphaned descendants
+  # are being reaped. Only retry after confirming the child has exited.
+  retry_until = None
+  while True:
+    try:
+      os.killpg(group, sig)
+      return
+    except PermissionError:
+      if sys.platform != "darwin":
+        raise
+      if retry_until is None:
+        process.join(timeout=0.25)
+        if process.is_alive():
+          raise
+        retry_until = time.monotonic() + 0.25
+      elif time.monotonic() >= retry_until:
+        raise
+      time.sleep(0.01)
 
 
 class InterruptibleAnalysisRunner:
@@ -212,9 +240,10 @@ class InterruptibleAnalysisRunner:
     context = multiprocessing.get_context("spawn")
     messages = context.Queue()
     startup = context.Event()
+    deadline = time.monotonic() + timeout_seconds
     process = context.Process(
       target=_run_analysis_child,
-      args=(video_id, job_id, worker_id, attempt_count, messages, startup),
+      args=(video_id, job_id, worker_id, attempt_count, messages, startup, deadline),
       name=f"analysis-{video_id}",
     )
     process.start()
@@ -225,7 +254,7 @@ class InterruptibleAnalysisRunner:
       # The child owns this process group; FFmpeg descendants share it.
       if owned_group is not None:
         try:
-          os.killpg(owned_group, signal.SIGKILL if kill else signal.SIGTERM)
+          _signal_owned_group(process, owned_group, signal.SIGKILL if kill else signal.SIGTERM)
           return
         except ProcessLookupError:
           pass
@@ -246,7 +275,6 @@ class InterruptibleAnalysisRunner:
     cancellation_thread = threading.Thread(
       target=watch_cancellation, name=f"cancel-{job_id}", daemon=True)
     cancellation_thread.start()
-    deadline = time.monotonic() + timeout_seconds
     next_memory_sample_at = time.monotonic()
     outcome: AnalysisRunOutcome | None = None
     current_stage = "starting"

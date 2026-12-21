@@ -14,13 +14,13 @@ from unittest.mock import MagicMock, patch
 
 from app.jobs.analysis_worker import (
   AnalysisRunOutcome, AnalysisWorker, InlineAnalysisRunner,
-  InterruptibleAnalysisRunner, _LeaseHeartbeat, _run_analysis_child,
+  InterruptibleAnalysisRunner, _LeaseHeartbeat, _run_analysis_child, _signal_owned_group,
 )
 
 JOB = {'id': '55555555-5555-5555-5555-555555555555', 'video_id': '11111111-1111-1111-1111-111111111111', 'status':'processing', 'attempt_count': 1}
 
 
-def synthetic_analysis_child(directory, mode, worker_id, attempt_count, messages, startup):
+def synthetic_analysis_child(directory, mode, worker_id, attempt_count, messages, startup, deadline):
   # Match the production child's isolated POSIX group without importing models.
   if os.name == 'posix':
     os.setsid()
@@ -94,6 +94,30 @@ class SyntheticSpawnContext:
 
 
 class ChildGroupStartupTest(unittest.TestCase):
+  def test_group_signal_retries_only_transient_darwin_exit_errors(self):
+    child = MagicMock()
+    child.is_alive.return_value = False
+    with patch.object(sys, "platform", "darwin"), patch.object(os, "killpg", create=True) as send:
+      send.side_effect = [PermissionError(), PermissionError(), ProcessLookupError()]
+      with self.assertRaises(ProcessLookupError):
+        _signal_owned_group(child, 123, signal.SIGTERM)
+      self.assertEqual(send.call_count, 3)
+      send.side_effect = PermissionError()
+      with patch.object(time, "monotonic", side_effect=[1, 2]), self.assertRaises(PermissionError):
+        _signal_owned_group(child, 123, signal.SIGTERM)
+      child.is_alive.return_value = True
+      with self.assertRaises(PermissionError):
+        _signal_owned_group(child, 123, signal.SIGTERM)
+      self.assertEqual(send.call_count, 6)
+
+
+  def test_child_forwards_the_supervisor_deadline(self):
+    pipeline = MagicMock()
+    with patch("app.jobs.analysis_worker.os.setsid", create=True), \
+         patch.dict(sys.modules, {"app.analysis.pipeline": pipeline}):
+      _run_analysis_child("video", "job", "worker", 1, MagicMock(), MagicMock(), deadline=234.5)
+    self.assertEqual(pipeline.analyze_video.call_args.kwargs["worker_deadline"], 234.5)
+
   @unittest.skipUnless(os.name == 'posix', 'Production group startup is POSIX.')
   def test_actual_child_waits_for_group_ack_before_loading_analysis(self):
     messages=MagicMock();startup=MagicMock();startup.wait.return_value=False
@@ -233,7 +257,7 @@ class LeaseRealChildTest(unittest.TestCase):
         ready_at.append(time.monotonic())
         observed_pid.append(int((root/'pid').read_text()))
         if cancel_on_ready:event.set()
-        if on_stage:on_stage(value,event,root)
+        if on_stage:on_stage(event, context.process)
       started = time.monotonic()
       with patch('app.jobs.analysis_worker.multiprocessing.get_context', return_value=context):
         result = runner.run(directory, job_id=mode, worker_id="worker", attempt_count=1, timeout_seconds=timeout, on_stage=stage, cancel_event=event)
@@ -283,20 +307,18 @@ class LeaseRealChildTest(unittest.TestCase):
     self.assertEqual(result.failure_class,'analysis_lease_lost')
 
   def test_watcher_stops_child_while_stage_rpc_is_still_blocked(self):
-    def blocked_stage(stage,event,root):
-      pid=int((root/'pid').read_text());event.set()
-      deadline=time.monotonic()+1
-      while self.process_alive(pid) and time.monotonic()<deadline:time.sleep(0.01)
-      self.assertFalse(self.process_alive(pid),'child kept running while callback blocked')
+    def blocked_stage(event, child):
+      event.set()
+      child.join(timeout=1)
+      self.assertFalse(child.is_alive(),'child kept running while callback blocked')
     result,_,_=self.run_child('sleep',on_stage=blocked_stage)
     self.assertEqual(result.failure_class,'analysis_lease_lost')
 
   def test_watcher_escalates_even_while_stage_callback_is_blocked(self):
-    def blocked_stage(stage,event,root):
-      pid=int((root/'pid').read_text());event.set()
-      deadline=time.monotonic()+3.5
-      while self.process_alive(pid) and time.monotonic()<deadline:time.sleep(0.01)
-      self.assertFalse(self.process_alive(pid),'SIGTERM-ignoring child survived blocked callback')
+    def blocked_stage(event, child):
+      event.set()
+      child.join(timeout=3.5)
+      self.assertFalse(child.is_alive(),'SIGTERM-ignoring child survived blocked callback')
     result,elapsed,_=self.run_child('ignore-term',on_stage=blocked_stage)
     self.assertEqual(result.failure_class,'analysis_lease_lost')
     self.assertLess(elapsed,5)

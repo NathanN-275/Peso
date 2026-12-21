@@ -65,12 +65,15 @@ function readOptimisticItems(userId: string): AnalysisActivityItem[] {
 function writeOptimisticItems(userId: string, items: AnalysisActivityItem[]) {
   if (typeof window === 'undefined') return;
 
-  if (items.length === 0) {
-    window.localStorage.removeItem(storageKey(userId));
-    return;
+  try {
+    if (items.length === 0) {
+      window.localStorage.removeItem(storageKey(userId));
+    } else {
+      window.localStorage.setItem(storageKey(userId), JSON.stringify(items));
+    }
+  } catch {
+    // Storage may be blocked or full. Keep tracking the job in memory and via server polling.
   }
-
-  window.localStorage.setItem(storageKey(userId), JSON.stringify(items));
 }
 
 function optimisticActivity(activity: QueuedAnalysis): AnalysisActivityItem {
