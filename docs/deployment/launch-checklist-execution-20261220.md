@@ -38,3 +38,15 @@ Legend: **Local** = local/synthetic; **Historical** = observed previously, not r
 - Root reran **88 focused offline checks**: 14 pilot preflight, 18 staging, 16 drain and 40 Node release/Blueprint checks. The initial sandbox-restricted temp-file failures cleared with scratch access; no source change required.
 
 **Recommended next decision:** approve up to **10 minutes, $0**, for a read-only inventory of Peso's **GitHub Actions staging environment configuration**: environment names, required reviewers/no-bypass and branch restrictions, and names only of the proposed preview bindings. Do not touch secret values, production, or Supabase, dispatch anything, edit settings or change credentials. Stop at denied access, ambiguous target or 10 minutes; no rollback needed. This can tell us what must change before requesting a dedicated staging ledger diagnostic; it is not permission to provision or invoke one.
+
+## Staging GitHub environment readback | December 20, 18:59 ET
+
+The authorized staging-only metadata review is complete. The exact `staging-ledger-preview` lookup returned 404; the staging-filtered environment listing showed only `student`. No secret metadata or values, Supabase, production environment, or workflow dispatch was accessed. No settings changed.
+
+- `student` has a custom branch allowlist: `main` and `feat/combined-public-beta`. It requires the repository owner as reviewer but does **not** prevent self-review. Admin bypass was not verified and remains unknown.
+- The currently checked-in preview job has its own protected-`main` and exact-SHA checks, but still binds to the shared `student` environment. Those job checks do not make the environment a dedicated, independently reviewed, read-only boundary. Leave `student` unchanged because other workflows also use it. Do not dispatch the current workflow.
+- Prepare a separately reviewed staging-only environment, restricted to protected `main`, with prevention of self-review and bypass, an independent reviewer, and a separately verified, minimum-privilege ledger reader. Confirm protection support and exact target before asking to provision anything. No credential, role, workflow, or environment creation is authorized here.
+
+## Browser follow-up
+
+All four synthetic upload profiles passed: Chromium and WebKit, at 1280px and 390px. The exported UI selected the fixture clip, submitted matching bytes, completed the reservation, queued the simulated analysis and showed the filename on confirmation and Home. A loopback-only WebKit receiver confirmed the bytes after the earlier interceptor-specific failure; no real authentication, hosted media, worker, or analysis execution was tested.
