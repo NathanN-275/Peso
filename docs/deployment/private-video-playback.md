@@ -66,3 +66,59 @@ and historical capabilities still need retirement. Same-site custom application
 and API origins, hosted SQL/provider policy, two-owner current-browser/native
 acceptance, deletion/orphan/backup settlement and all other launch gates remain
 required. The historical avatar normalizer failure remains unexplained.
+
+## Recovery publication boundary
+
+A changed video must be restored to a **new immutable object path**, not
+overwritten at the current key. Verify the restored object before atomically
+publishing the selected playback pointer. The reader uses `playback_path`,
+then `storage_path`, then `original_storage_path`. A source-only update
+does not replace a still-selected derivative; replace or clear stale
+higher-priority pointers in the same publication transaction. Check both
+the ledger and the issued revision after recovery and rollback.
+A browser playback revision derived from the
+resolved object path is a cache identity, not a media credential or a content
+digest. Reusing or overwriting a path, including reusing a path from a prior
+publication during rollback, defeats the revision contract. Roll back to
+known-good bytes on a newly verified immutable path. Never accept a revision
+chosen by an untrusted client as authorization or a Storage locator.
+
+Ship the revised browser issuer, reader, and strict web parser as one reviewed
+release. Do not serve mismatched versions. If private media is already
+active, contain browser ingress before any split deploy or rollback, then
+restore only the matched pair or continue holding it private. Turning the
+backend feature flag off can restore legacy signed playback routes; it is not
+a fail-closed ingress control. For this source-only change, do not change the
+existing disabled setting or run any hosted deployment. The old browser
+playback URL must not silently recover by reading the unversioned path. Do not modify cookie scope, thumbnail/export/download
+paths, native transport, or the health-only pilot for this change. Approval
+to merge source does not enable private media. The exact normal first read
+with a warmed player, restoration bytes, browser Cache/Range behavior and
+wrong-owner denial remain explicit acceptance checks with the real provider.
+
+### Local versioned playback regression
+
+The browser video issuer returns a canonical, opaque playback revision under
+the existing resource cookie path. The web issuer checks that exact URL form;
+the read route verifies the live grant and recomputes the revision from the
+current owner-scoped path before requesting Storage. Open/Range requests for
+an old revision fail closed. Other media URL forms are unchanged.
+
+On the integrated local backend and web code, **154 backend and 38 frontend
+tests passed**, including health, route, stream, thumbnail and unchanged native
+paths. TypeScript and offline browser fixture syntax also passed. The initial
+integrated test invocation included a nonexistent test module; replacing it
+with the actual health suite produced the passing result.
+
+Chrome played the restored 640×360 fixture on its first normal open with the
+same account, session and logical video after warming a different 320×240
+clip. The old revision was denied, new Range returned 206, the response
+remained private/no-store, and a second account and a cookie-free read were
+denied. These used the actual integrated route and resolver, a local test page,
+and synthetic database/Storage transport. Safari on localhost HTTP issued the
+session but did not send the production `Secure` cookie; its first Range
+returned 401. A repeat with a different **fixture-only** cookie (no `Secure`
+on local HTTP) passed the same Safari decoder, Range, old revision, and
+wrong-owner checks. Production cookie behavior was not weakened or verified
+by that Safari diagnostic. Protected same-site HTTPS, real Auth and Storage,
+immutable recovery publication and browser acceptance remain release gates.

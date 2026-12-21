@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from threading import BoundedSemaphore, Event
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -232,14 +233,18 @@ def revoke_global_browser_media(payload: BrowserMediaLogoutRequest, request: Req
 
 
 def _issued_response(context, kind, resource, assets, settings, *, browser_session=None):
-  grant = PrivateMediaService().issue(context, kind, resource, assets)
+  service = PrivateMediaService()
+  grant = service.issue(context, kind, resource, assets)
   path = (f'{PREFIX}/session/{browser_session}/{kind}/{resource}/' if browser_session is not None
           else f'{PREFIX}/{kind}/{resource}/')
+  urls = {asset: settings.private_media_public_origin + path + quote(asset, safe='') for asset in assets}
+  if browser_session is not None and kind == 'video':
+    urls['playback'] += '/' + service.current_playback_revision(context.user_id, resource)
   ttl = int((grant.expires_at - datetime.now(timezone.utc)).total_seconds())
   if ttl < 1:
     raise HTTPException(503, 'Private media unavailable.')
   body = {'resource_kind': kind, 'resource_id': resource,
-          'urls': {asset: settings.private_media_public_origin + path + quote(asset, safe='') for asset in assets},
+          'urls': urls,
           'expires_in': ttl, 'expires_at': grant.expires_at.isoformat()}
   if browser_session is None:
     body['media_grant'] = grant.token
@@ -278,7 +283,7 @@ def issue_browser_media_session(session_id: str, kind: Literal['video', 'archive
   return _issued_response(context, kind, str(resource_id), assets, settings, browser_session=session_id)
 
 
-async def _read_response(token: str, kind: str, resource_id: UUID, asset_kind: str, request: Request, *, expected_session_id=None):
+async def _read_response(token: str, kind: str, resource_id: UUID, asset_kind: str, request: Request, *, expected_session_id=None, playback_revision=None):
   service = PrivateMediaService()
   async def authorize():
     cancelled = Event()
@@ -289,6 +294,8 @@ async def _read_response(token: str, kind: str, resource_id: UUID, asset_kind: s
         options = {'is_cancelled': cancelled.is_set}
         if expected_session_id is not None:
           options['expected_session_id'] = expected_session_id
+        if playback_revision is not None:
+          options['playback_revision'] = playback_revision
         return service.authorize_asset(token, kind, str(resource_id), asset_kind, **options)
       finally:
         _authorization_slots.release()
@@ -316,9 +323,7 @@ async def read_media(kind: Literal['video', 'archive', 'avatar'], resource_id: U
   return await _read_response(header, kind, resource_id, asset_kind, request)
 
 
-@router.api_route('/session/{session_id}/{kind}/{resource_id}/{asset_kind}', methods=['GET', 'HEAD'])
-async def read_browser_media(session_id: str, kind: Literal['video', 'archive', 'avatar'], resource_id: UUID,
-                             asset_kind: str, request: Request, settings=Depends(_enabled_settings)):
+def _browser_read_credentials(request: Request, settings, session_id: str) -> tuple[str, str]:
   _browser_host(request, settings)
   session_id = _browser_session(session_id)
   if request.headers.get(GRANT_HEADER) is not None:
@@ -326,7 +331,25 @@ async def read_browser_media(session_id: str, kind: Literal['video', 'archive', 
   token = request.cookies.get(COOKIE)
   if not token or request.headers.get('authorization') is not None:
     raise HTTPException(401, 'Private media credential required.')
+  return token, session_id
+
+
+@router.api_route('/session/{session_id}/{kind}/{resource_id}/{asset_kind}', methods=['GET', 'HEAD'])
+async def read_browser_media(session_id: str, kind: Literal['video', 'archive', 'avatar'], resource_id: UUID,
+                             asset_kind: str, request: Request, settings=Depends(_enabled_settings)):
+  token, session_id = _browser_read_credentials(request, settings, session_id)
+  if kind == 'video' and asset_kind == 'playback':
+    raise HTTPException(409, 'Refresh private media to load playback.')
   return await _read_response(token, kind, resource_id, asset_kind, request, expected_session_id=session_id)
+
+
+@router.api_route('/session/{session_id}/video/{resource_id}/playback/{revision}', methods=['GET', 'HEAD'])
+async def read_browser_playback(session_id: str, resource_id: UUID, revision: str, request: Request, settings=Depends(_enabled_settings)):
+  token, session_id = _browser_read_credentials(request, settings, session_id)
+  if not re.fullmatch(r'[0-9a-f]{64}', revision):
+    raise HTTPException(404, 'Private media unavailable.')
+  return await _read_response(token, 'video', resource_id, 'playback', request,
+                              expected_session_id=session_id, playback_revision=revision)
 
 
 @router.get('/session/{session_id}/{kind}/{resource_id}/download/{asset_kind}')

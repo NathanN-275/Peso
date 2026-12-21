@@ -82,6 +82,18 @@ def _object_size(info: dict) -> int:
   raise HTTPException(503, 'Private media unavailable.')
 
 
+def _playback_path(row: dict, owner: str) -> str:
+  # An assigned derivative is authoritative, even if it cannot be opened.
+  return require_user_storage_path(row.get('playback_path') or row.get('storage_path') or row.get('original_storage_path'), owner)
+
+
+def _playback_revision(owner: str, resource_id: str, path: str) -> str:
+  # Non-secret URL identity, not a permission. Changed bytes MUST be published
+  # under a new immutable object path. Validated paths and UUIDs exclude NUL.
+  identity = '\0'.join(('peso/browser-video-playback/v1', owner, resource_id, path))
+  return hashlib.sha256(identity.encode('utf-8')).hexdigest()
+
+
 class PrivateMediaService:
   def __init__(self, *, client=None, storage_factory=StorageService):
     self.client = client or get_supabase_admin_client()
@@ -259,7 +271,18 @@ class PrivateMediaService:
       raise HTTPException(404, 'Private media unavailable.')
     return row
 
-  def authorize_asset(self, token: str, kind: str, resource_id: str, asset_kind: str, *, is_cancelled=lambda: False, expected_session_id: str | None = None) -> PrivateMediaAsset:
+  def _current_video(self, resource_id: str, owner: str) -> dict:
+    row = self._owned_row('videos', resource_id, owner, 'id,user_id,discarded_at,storage_state,storage_path,original_storage_path,playback_path,thumbnail_path,save_state,is_saved')
+    if row.get('discarded_at') or row.get('storage_state') == 'pruned':
+      raise HTTPException(404, 'Private media unavailable.')
+    return row
+
+  def current_playback_revision(self, owner: str, resource_id: str) -> str:
+    path = _playback_path(self._current_video(resource_id, owner), owner)
+    return _playback_revision(owner, resource_id, path)
+
+  def authorize_asset(self, token: str, kind: str, resource_id: str, asset_kind: str, *, is_cancelled=lambda: False,
+                      expected_session_id: str | None = None, playback_revision: str | None = None) -> PrivateMediaAsset:
     def check_cancelled():
       if is_cancelled():
         raise HTTPException(503, 'Private media unavailable.')
@@ -307,9 +330,7 @@ class PrivateMediaService:
       expected_size = published['size_bytes']
       bucket = 'saved-lift-exports'; content_type = 'application/zip'; download = f'Saved-Lifts-{resource_id}.zip'
     else:
-      row = self._owned_row('videos', resource_id, owner, 'id,user_id,discarded_at,storage_state,storage_path,original_storage_path,playback_path,thumbnail_path,save_state,is_saved')
-      if row.get('discarded_at') or row.get('storage_state') == 'pruned':
-        raise HTTPException(404, 'Private media unavailable.')
+      row = self._current_video(resource_id, owner)
       bucket = get_settings().video_bucket
       if asset_kind == 'thumbnail':
         path = require_user_storage_path(row.get('thumbnail_path'), owner, 'thumbnail_path')
@@ -317,7 +338,7 @@ class PrivateMediaService:
         if row.get('save_state') != 'saved' or row.get('is_saved') is not True:
           raise HTTPException(404, 'Private media unavailable.')
         if asset_kind == 'export:clean':
-          path = require_user_storage_path(row.get('playback_path') or row.get('storage_path') or row.get('original_storage_path'), owner)
+          path = _playback_path(row, owner)
         else:
           check_cancelled()
           published = read_current_export(self.client, user_id=owner, video_id=resource_id,
@@ -327,8 +348,9 @@ class PrivateMediaService:
           path = published['storage_path']
           expected_size = published['size_bytes']
       else:
-        # An assigned derivative that cannot be opened never falls back to source bytes.
-        path = require_user_storage_path(row.get('playback_path') or row.get('storage_path') or row.get('original_storage_path'), owner)
+        path = _playback_path(row, owner)
+        if expected_session_id is not None and playback_revision != _playback_revision(owner, resource_id, path):
+          raise HTTPException(404, 'Private media unavailable.')
       suffix = PurePosixPath(path).suffix.lower()
       content_type = {'.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v',
                       '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.jpg': 'image/jpeg',
