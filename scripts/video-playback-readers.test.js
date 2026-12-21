@@ -10,6 +10,7 @@ const OTHER = '44444444-4444-4444-8444-444444444444';
 const KEY = OWNER + ':' + SID;
 const BACKEND = 'https://api.usepeso.com';
 const GRANT = Buffer.alloc(32, 7).toString('base64url');
+const REVISION = '0123456789abcdef'.repeat(4);
 const ASSETS = ['export:barbell', 'export:clean', 'export:pose', 'export:pose-barbell', 'playback', 'thumbnail'];
 const CACHE = 'private, no-store, max-age=0';
 const NOW = Date.parse('2026-08-05T12:00:00.000Z');
@@ -32,7 +33,7 @@ function issuerFixture({ browser = false, fetcher, fakeTimers = false, enabled =
   const releases = new Set(), timers = [], calls = [];
   const root = BACKEND + '/private-media/' + (browser ? 'session/' + SID + '/' : '') + 'video/' + VIDEO + '/';
   const value = changes => ({ resource_kind: 'video', resource_id: VIDEO,
-    urls: Object.fromEntries((browser ? ASSETS : ['playback']).map(asset => [asset, root + encodeURIComponent(asset)])),
+    urls: Object.fromEntries((browser ? ASSETS : ['playback']).map(asset => [asset, root + (browser && asset === 'playback' ? 'playback/' + REVISION : encodeURIComponent(asset))])),
     expires_in: 120, expires_at: new Date(NOW + 120000).toISOString(), ...(!browser ? { media_grant: GRANT } : {}), ...changes });
   const response = (changes, options = {}) => Response.json(value(changes), { headers: { 'Cache-Control': CACHE }, ...options });
   const api = load('lib/privateVideoPlayback.ts', {
@@ -56,7 +57,7 @@ function issuerFixture({ browser = false, fetcher, fakeTimers = false, enabled =
 for (const browser of [false, true]) {
   test((browser ? 'browser' : 'native') + ' issuer binds exact session/resource URLs and separates account and media credentials', async () => {
     const f = issuerFixture({ browser }); const lease = await f.issue();
-    lease.assertCurrent(); assert.equal(lease.source.uri, f.root + 'playback');
+    lease.assertCurrent(); assert.equal(lease.source.uri, f.root + (browser ? 'playback/' + REVISION : 'playback'));
     assert.equal(lease.source.useCaching, false); assert.equal(lease.source.contentType, 'progressive');
     assert.deepEqual(lease.source.headers, browser ? undefined : { 'X-Peso-Media-Grant': GRANT, 'Cache-Control': 'no-store' });
     assert.equal(f.calls.length, 1);
@@ -75,7 +76,8 @@ for (const browser of [false, true]) {
     const cases = [null, [], { resource_id: OTHER }, { resource_kind: 'archive' }, { unknown: true },
       { urls: { ...normal.value().urls, playback: 'https://storage.invalid/signed?token=secret' } },
       { urls: { ...normal.value().urls, playback: normal.root + 'playback?token=secret' } },
-      { urls: { ...normal.value().urls, playback: normal.root.replace(SID, OTHER) + 'playback' } },
+      { urls: { ...normal.value().urls, playback: normal.value().urls.playback.replace(VIDEO, OTHER) } },
+      ...(browser ? [{ urls: { ...normal.value().urls, playback: normal.value().urls.playback.replace(SID, OTHER) } }] : []),
       { urls: {} }, { urls: { ...normal.value().urls, extra: normal.root + 'extra' } },
       { expires_in: 0 }, { expires_in: 301 }, { expires_in: 1.5 }, { expires_in: 1 },
       { expires_at: 'tomorrow' }, { expires_at: new Date(NOW - 1000).toISOString() },
@@ -84,12 +86,52 @@ for (const browser of [false, true]) {
     for (const changes of cases) {
       const f = issuerFixture({ browser, fetcher: async (_u, _i, response) => changes === null || Array.isArray(changes)
         ? Response.json(changes, { headers: { 'Cache-Control': CACHE } }) : response(changes) });
-      // The native path has no session namespace; that one substitution is a no-op there.
-      if (!browser && changes?.urls?.playback === normal.root + 'playback' && Object.keys(changes).length === 1) continue;
       await assert.rejects(f.issue(), /Unable to load this video/); assert.equal(f.calls.length, 1);
     }
   });
 }
+
+test('reissuing for the same browser session and video passes the new locator to the player', async () => {
+  const revisions = [REVISION, 'f'.repeat(64)];
+  const f = issuerFixture({ browser: true, fetcher: (_url, _init, response, value) =>
+    response({ urls: { ...value().urls, playback: f.root + 'playback/' + revisions.shift() } }) });
+  const first = await f.issue(), second = await f.issue();
+  assert.equal(first.source.uri, f.root + 'playback/' + REVISION);
+  assert.equal(second.source.uri, f.root + 'playback/' + 'f'.repeat(64));
+  assert.deepEqual(f.calls.map(([url]) => url), [f.root + 'session', f.root + 'session']);
+});
+
+test('the whole browser video map requires a canonical playback locator, even when requesting a thumbnail', async () => {
+  const f = issuerFixture({ browser: true, fetcher: (_url, _init, response, value) =>
+    response({ urls: { ...value().urls, playback } }) });
+  const prefix = f.root + 'playback/', good = prefix + REVISION;
+  let playback;
+  const invalid = [
+    f.root + 'playback', prefix, prefix + REVISION.toUpperCase(), prefix + REVISION.slice(1),
+    good + 'b', prefix + 'z' + REVISION.slice(1), good + '/', good + '?v=1', good + '#',
+    good + '\n', good + '\0', prefix + REVISION.slice(1) + '\r', good.replace('playback/', '%70layback/'),
+    prefix + '%30' + REVISION.slice(1), good.replace('/video/', '/./video/'),
+    good.replace('/video/', '/other/../video/'), good.replace('/video/', '//video/'),
+    good.replace('playback/', 'playback\\'), good.replace('https:', 'http:'),
+    good.replace('api.usepeso.com', 'api.usepeso.com:443'), good.replace('api.usepeso.com', 'other.invalid'),
+    good.replace(SID, OTHER), good.replace(VIDEO, OTHER), 42, null, [good],
+  ];
+  for (playback of invalid) {
+    await assert.rejects(f.issue(), /Unable to load this video/);
+    await assert.rejects(f.api.issuePrivateVideoAsset(VIDEO, 'original-token', 'thumbnail'), /Unable to load this video/);
+    await assert.rejects(f.api.issueBrowserPrivateDownload({ kind: 'video', id: VIDEO, asset: 'export:clean' }, 'original-token'),
+      /Unable to prepare this download/);
+  }
+  assert.ok(f.calls.every(([url]) => url === f.root + 'session'));
+});
+
+test('a revision on a native or non-playback asset is not accepted', async () => {
+  for (const [browser, asset] of [[false, 'playback'], [true, 'thumbnail'], [true, 'export:clean']]) {
+    const f = issuerFixture({ browser, fetcher: (_url, _init, response, value) =>
+      response({ urls: { ...value().urls, [asset]: f.root + encodeURIComponent(asset) + '/' + REVISION } }) });
+    await assert.rejects(f.issue(), /Unable to load this video/);
+  }
+});
 
 test('unsafe or drifting backend, disabled transport, missing identity and malformed resource deny before account fetch', async () => {
   for (const backend of ['http://api.usepeso.com', 'https://localhost', 'https://127.0.0.1', 'https://user:pass@api.usepeso.com', 'https://api.usepeso.com/?query=secret', 'https://api.usepeso.com/#secret']) {

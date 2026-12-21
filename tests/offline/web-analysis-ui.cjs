@@ -53,6 +53,7 @@ async function main() {
     for (const width of [1280, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       const errors = [], requests = [];
+      const playbackVariants = new Map();
       let uploadQueued = false;
       variant = 'portrait'; mediaFailure = false;
       page.on('request', request => requests.push(request.url()));
@@ -96,10 +97,19 @@ async function main() {
         if (url.pathname === '/private-media/session-acceptance') return json({ owner_id: owner, session_id: sessionId, accepted: true });
         if (url.pathname.includes('/private-media/session/')) {
           const root = `https://api.fixture.test/private-media/session/${sessionId}/video/${one}/`;
-          if (url.pathname.endsWith('/session')) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'private, no-store' }, body: JSON.stringify({ resource_kind: 'video', resource_id: one, expires_in: 300, expires_at: new Date(Date.now() + 299000).toISOString(), urls: Object.fromEntries(['export:barbell', 'export:clean', 'export:pose', 'export:pose-barbell', 'playback', 'thumbnail'].map(asset => [asset, root + encodeURIComponent(asset)])) }) });
+          if (url.href === root + 'session' && request.method() === 'POST') {
+            const revision = (playbackVariants.size + 1).toString(16).padStart(64, '0');
+            const playback = root + 'playback/' + revision;
+            playbackVariants.set(playback, variant);
+            const urls = Object.fromEntries(['export:barbell', 'export:clean', 'export:pose', 'export:pose-barbell', 'playback', 'thumbnail']
+              .map(asset => [asset, asset === 'playback' ? playback : root + encodeURIComponent(asset)]));
+            return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'private, no-store' },
+              body: JSON.stringify({ resource_kind: 'video', resource_id: one, expires_in: 300, expires_at: new Date(Date.now() + 299000).toISOString(), urls }) });
+          }
+          const thumbnail = url.href === root + 'thumbnail';
+          if (!thumbnail && !playbackVariants.has(url.href)) return route.fulfill({ status: 404 });
           if (mediaFailure) return route.fulfill({ status: 503 });
-          const thumbnail = url.pathname.endsWith('/thumbnail');
-          const bytes = fs.readFileSync(path.join(media, thumbnail ? 'thumbnail.jpg' : `${variant}.webm`));
+          const bytes = fs.readFileSync(path.join(media, thumbnail ? 'thumbnail.jpg' : playbackVariants.get(url.href) + '.webm'));
           const range = thumbnail ? null : resolveByteRange(route.request().headers().range, bytes.length);
           const body = range ? bytes.subarray(range.start, range.end + 1) : bytes;
           return route.fulfill({ status: range ? 206 : 200, headers: { 'Content-Type': thumbnail ? 'image/jpeg' : 'video/webm', 'Cache-Control': 'private, no-store', 'Content-Length': String(body.length), 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${bytes.length}` } : {}) }, body });
@@ -166,11 +176,16 @@ async function main() {
       assert.ok(Math.abs(pin.x + pin.width / 2 - (geometry.x + geometry.width / 2)) < 1, 'reference x uses the fitted video rectangle');
       assert.ok(Math.abs(pin.y + pin.height / 2 - (fitTop + 320 * scale * 0.25)) < 1, 'reference y uses the fitted video rectangle');
       await page.screenshot({ path: path.join(media, `review-${width}.png`) });
+      const portraitSource = await page.locator('video').evaluate(video => video.currentSrc);
+      assert.equal(playbackVariants.get(portraitSource), 'portrait');
       variant = 'landscape';
       await page.reload();
       await page.getByRole('button', { name: 'Play video', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.2);
       await page.getByRole('button', { name: 'Pause video', exact: true }).click();
+      const landscapeSource = await page.locator('video').evaluate(video => video.currentSrc);
+      assert.notEqual(landscapeSource, portraitSource);
+      assert.equal(playbackVariants.get(landscapeSource), 'landscape');
       assert.equal(await page.locator('video').evaluate(video => video.videoWidth), 320);
       assert.equal(await page.locator('video').evaluate(video => video.videoHeight), 180);
       await page.screenshot({ path: path.join(media, `landscape-${width}.png`) });

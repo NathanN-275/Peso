@@ -28,6 +28,13 @@ const DOWNLOAD_FAILURE = 'Unable to prepare this download. Try again.';
 const requests = new Set<AbortController>();
 registerPrivateMediaRelease(() => { for (const request of requests) request.abort(); });
 
+function isBrowserPlaybackUri(uri: unknown, root: string): uri is string {
+  // Compare the wire spelling, not a URL parser's normalized path.
+  const prefix = root + 'playback/';
+  return typeof uri === 'string' && uri.startsWith(prefix) && uri.length === prefix.length + 64
+    && /^[0-9a-f]{64}$/.test(uri.slice(prefix.length));
+}
+
 // Only the fixed issuer receives the account JWT. Native byte sources get a media grant;
 // browser byte sources rely on the host-only cookie at the verified session path.
 async function issueMediaAsset({ kind, id, asset }: MediaAsset, accessToken: string, signal?: AbortSignal): Promise<PrivateVideoAssetLease> {
@@ -91,7 +98,8 @@ async function issueMediaAsset({ kind, id, asset }: MediaAsset, accessToken: str
     const remaining = expiresAt - Date.now();
     if (!value || Array.isArray(value) || Object.keys(value).length !== names.length || names.some(name => !Object.hasOwn(value, name))
         || value.resource_kind !== kind || value.resource_id !== id || !value.urls || Array.isArray(value.urls)
-        || Object.keys(value.urls).length !== assets.length || assets.some(asset => value.urls[asset] !== root + encodeURIComponent(asset))
+        || Object.keys(value.urls).length !== assets.length || assets.some(name => browser && name === 'playback'
+          ? !isBrowserPlaybackUri(value.urls[name], root) : value.urls[name] !== root + encodeURIComponent(name))
         || !Number.isInteger(value.expires_in) || value.expires_in < 1 || value.expires_in > 300
         || typeof value.expires_at !== 'string' || value.expires_at.length > 64
         || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value.expires_at) || !Number.isFinite(expiresAt)
@@ -99,7 +107,8 @@ async function issueMediaAsset({ kind, id, asset }: MediaAsset, accessToken: str
         || !browser && (typeof value.media_grant !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value.media_grant))) throw new Error(VIDEO_PLAYBACK_FAILURE);
     check();
     const headers: Readonly<Record<string, string>> = browser ? Object.freeze({}) : Object.freeze({ 'X-Peso-Media-Grant': value.media_grant });
-    return { uri: root + encodeURIComponent(asset), headers,
+    const uri = browser && asset === 'playback' ? value.urls.playback : root + encodeURIComponent(asset);
+    return { uri, headers,
       credentials: browser ? 'include' : 'omit', expiresAt, assertCurrent() {
       assertIdentity();
       if (Date.now() >= expiresAt) throw new Error(VIDEO_PLAYBACK_FAILURE);
