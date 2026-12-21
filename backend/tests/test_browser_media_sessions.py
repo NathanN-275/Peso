@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 import unittest
-from unittest.mock import ANY
+from unittest.mock import ANY, patch
 
 from fastapi import HTTPException
 
@@ -11,7 +11,7 @@ from app.routes import private_media as routes
 from app.services.private_media import IssuedMediaGrant, VIDEO_ASSETS
 import test_private_media_routes as route_fixture
 import test_private_media_service as service_fixture
-from test_private_media_routes import OWNER, SESSION, VIDEO, ORIGIN, API, TOKEN, DATA
+from test_private_media_routes import OWNER, SESSION, VIDEO, ORIGIN, API, TOKEN, DATA, PLAYBACK, REVISION
 
 NIL = '00000000-0000-0000-0000-000000000000'
 OTHER_SESSION = '00000000-0000-0000-0000-000000000004'
@@ -42,7 +42,9 @@ class BrowserMediaServiceTest(unittest.TestCase):
       self.assertEqual(len(self.db.calls), before)
 
   def test_matching_session_uses_existing_byte_authorization_and_native_has_no_extra_selector(self):
-    result = self.service.authorize_asset(TOKEN, 'video', VIDEO, 'playback', expected_session_id=SESSION)
+    revision = self.service.current_playback_revision(OWNER, VIDEO)
+    self.db.calls.clear()
+    result = self.service.authorize_asset(TOKEN, 'video', VIDEO, 'playback', expected_session_id=SESSION, playback_revision=revision)
     self.assertEqual(result.owner_id, OWNER)
     self.assertEqual(self.db.calls[0][0], 'authorize_private_media_grant')
     self.assertNotIn('p_session_id', self.db.calls[0][1])
@@ -108,7 +110,7 @@ class BrowserMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
     for requested in [['thumbnail'],['playback'],['export:pose'],sorted(VIDEO_ASSETS)]:
       response=await self.issue(assets=requested);self.private(response,200)
       self.assertEqual(set(response.json()['urls']),VIDEO_ASSETS)
-      self.assertEqual(response.json()['urls'],{asset:API+PATH+asset.replace(':','%3A') for asset in VIDEO_ASSETS})
+      self.assertEqual(response.json()['urls'],{asset:API+PATH+(PLAYBACK if asset == 'playback' else asset.replace(':','%3A')) for asset in VIDEO_ASSETS})
       self.assertEqual(self.service.issue.call_args.args[3],sorted(VIDEO_ASSETS))
       self.assertEqual(set(response.json()),{'resource_kind','resource_id','urls','expires_in','expires_at'})
       self.assertNotIn(TOKEN,response.text)
@@ -144,9 +146,10 @@ class BrowserMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
   async def test_namespaced_get_head_range_bind_cookie_session_and_strip_upstream_credentials(self):
     await self.issue()
     for method,headers,expected in [('GET',{},200),('HEAD',{},200),('GET',{'Range':'bytes=3-19'},206)]:
-      response=await self.client.request(method,PATH+'playback',headers={'Origin':ORIGIN,**headers})
+      response=await self.client.request(method,PATH+PLAYBACK,headers={'Origin':ORIGIN,**headers})
       self.private(response,expected)
       self.assertEqual(self.service.authorize_asset.call_args.kwargs['expected_session_id'],SESSION)
+      self.assertEqual(self.service.authorize_asset.call_args.kwargs['playback_revision'],REVISION)
     self.assertEqual(self.service.authorize_asset.call_count,3)
     for request in self.upstream:
       for header in ['authorization','cookie',routes.GRANT_HEADER]:self.assertNotIn(header,request.headers)
@@ -155,10 +158,19 @@ class BrowserMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
     cases=[({},403),({'Origin':'https://evil.invalid'},403),({'Origin':ORIGIN},401),
       ({'Origin':ORIGIN,'Cookie':routes.COOKIE+'='+TOKEN,'Authorization':'Bearer synthetic'},401),
       ({'Origin':ORIGIN,routes.GRANT_HEADER:TOKEN},400)]
-    for headers,status in cases:self.private(await self.client.get(PATH+'playback',headers=headers),status)
-    self.private(await self.client.get('https://wrong.invalid'+PATH+'playback',headers={'Origin':ORIGIN,'Cookie':routes.COOKIE+'='+TOKEN,'X-Forwarded-Host':'api.usepeso.com'}),503)
-    self.private(await self.client.get(PATH+'playback?token=synthetic',headers={'Origin':ORIGIN}),400)
+    for headers,status in cases:self.private(await self.client.get(PATH+PLAYBACK,headers=headers),status)
+    self.private(await self.client.get('https://wrong.invalid'+PATH+PLAYBACK,headers={'Origin':ORIGIN,'Cookie':routes.COOKIE+'='+TOKEN,'X-Forwarded-Host':'api.usepeso.com'}),503)
+    self.private(await self.client.get(PATH+PLAYBACK+'?token=synthetic',headers={'Origin':ORIGIN}),400)
     self.service.authorize_asset.assert_not_called();self.assertEqual(self.upstream,[])
+
+  async def test_unversioned_and_malformed_browser_playback_never_authorize_or_open_storage(self):
+    await self.issue()
+    for method in ('GET', 'HEAD'):
+      for suffix, status in [('playback',409), ('playback/ABC',404), ('playback/'+'F'*64,404),
+                             ('playback/'+'a'*63,404), ('playback/'+'0'*65,404)]:
+        self.private(await self.client.request(method,PATH+suffix,headers={'Origin':ORIGIN}),status)
+    self.service.authorize_asset.assert_not_called()
+    self.assertEqual(self.upstream,[])
 
   async def test_late_old_cookie_cannot_overwrite_new_session_resource_cookie(self):
     await self.issue()
@@ -169,11 +181,11 @@ class BrowserMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
     # Simulate OLD delayed headers AFTER new session issuance for the same owned video.
     self.client.cookies.set(routes.COOKIE,TOKEN,domain='api.usepeso.com',path=PATH)
     new_path=f'/private-media/session/{OTHER_SESSION}/video/{VIDEO}/'
-    self.private(await self.client.get(new_path+'playback',headers={'Origin':ORIGIN}),200)
+    self.private(await self.client.get(new_path+PLAYBACK,headers={'Origin':ORIGIN}),200)
     self.assertEqual(self.service.authorize_asset.call_args.args[0],newer)
     self.assertEqual(self.service.authorize_asset.call_args.kwargs['expected_session_id'],OTHER_SESSION)
     self.service.authorize_asset.side_effect=HTTPException(403,'Private media unavailable.')
-    self.private(await self.client.get(PATH+'playback',headers={'Origin':ORIGIN}),403)
+    self.private(await self.client.get(PATH+PLAYBACK,headers={'Origin':ORIGIN}),403)
 
   async def test_v2_cleanup_returns_versioned_receipt_and_expires_legacy_and_session_paths(self):
     for endpoint,scope in [('session-replacement','local'),('logout','global')]:
@@ -284,3 +296,81 @@ class BrowserMediaDownloadRoutesTest(unittest.IsolatedAsyncioTestCase):
     self.private(await self.client.get(PATH+'download/export%3Aclean',headers=self.navigation()),403)
     self.assertEqual(self.service.authorize_asset.call_args.kwargs['expected_session_id'],SESSION)
     self.assertEqual(self.upstream,[])
+
+
+class BrowserPlaybackRevisionIntegrationTest(unittest.IsolatedAsyncioTestCase):
+  """HTTP entrypoint through grant/row resolution; only DB and Storage are fakes."""
+  asyncSetUp = route_fixture.PrivateMediaRoutesTest.asyncSetUp
+  asyncTearDown = route_fixture.PrivateMediaRoutesTest.asyncTearDown
+  private = route_fixture.PrivateMediaRoutesTest.private
+  issue = BrowserMediaRoutesTest.issue
+
+  async def test_reissue_after_restore_changes_only_playback_and_rejects_stale_before_storage(self):
+    service_fixture.PrivateMediaServiceTest.setUp(self)
+    self.storage.get_object_info.return_value = {'size': len(DATA)}
+    origin = {'Origin': ORIGIN}
+    video = self.db.rows['videos'][0]
+    with patch.object(routes, 'PrivateMediaService', return_value=self.service):
+      first = await self.issue(assets=['thumbnail'])
+      self.private(first,200)
+      before = first.json()['urls']
+      self.assertRegex(before['playback'].removeprefix(API+PATH), r'^playback/[0-9a-f]{64}$')
+      self.assertNotIn(video['playback_path'],first.text)
+      self.assertEqual([name for name,_ in self.db.calls], ['issue_private_media_grant','table','eq','eq'])
+      self.assertIn(('eq',('id',VIDEO)), self.db.calls)
+      self.assertIn(('eq',('user_id',OWNER)), self.db.calls)
+      self.factory.assert_not_called()
+
+      # Cookie rotation and updates to a non-selected fallback do not change identity.
+      video['storage_path'] = OWNER+'/other-original.mp4'
+      same = await self.issue(assets=['export:clean'])
+      self.assertEqual(same.json()['urls'], before)
+      self.private(await self.client.head(before['playback'],headers=origin),200)
+      self.storage.create_signed_url.assert_called_once_with(video['playback_path'],expires_in=60)
+
+      # A restored clip keeps its logical id but receives a new immutable source key.
+      video.update(playback_path=None,storage_path=None,original_storage_path=OWNER+'/restored.mp4')
+      fresh = await self.issue()
+      self.private(fresh,200)
+      after = fresh.json()['urls']
+      self.assertNotEqual(after['playback'],before['playback'])
+      self.assertEqual(set(after),VIDEO_ASSETS)
+      self.assertTrue(all(after[a]==before[a] for a in VIDEO_ASSETS-{'playback'}))
+      self.assertIn('Path='+PATH+';',fresh.headers['set-cookie'])
+
+      self.factory.reset_mock()
+      self.upstream.clear()
+      for method in ('GET','HEAD'):
+        self.private(await self.client.request(method,before['playback'],headers=origin),404)
+      self.factory.assert_not_called()
+      self.assertEqual(self.upstream,[])
+      self.db.calls.clear()
+      response = await self.client.get(after['playback'],headers={**origin,'Range':'bytes=1-7'})
+      self.private(response,206)
+      self.assertEqual(response.content,DATA[1:8])
+      self.assertEqual([name for name,_ in self.db.calls], ['authorize_private_media_grant','table','eq','eq'])
+      self.storage.get_object_info.assert_called_with(video['original_storage_path'])
+      self.storage.create_signed_url.assert_called_with(video['original_storage_path'],expires_in=60)
+
+      self.factory.reset_mock()
+      self.upstream.clear()
+      for field, value in [('session_id',OTHER_SESSION),('user_id',OTHER_SESSION),('resource_id',OTHER_SESSION)]:
+        with self.subTest(field=field), patch.dict(self.db.rpc_rows[0],{field:value}):
+          response = await self.client.get(after['playback'],headers=origin)
+          self.assertIn(response.status_code,(403,404))
+      self.factory.assert_not_called()
+      self.assertEqual(self.upstream,[])
+
+  async def test_issue_requires_live_grant_then_available_owned_current_path(self):
+    service_fixture.PrivateMediaServiceTest.setUp(self)
+    with patch.object(routes,'PrivateMediaService',return_value=self.service):
+      with patch.object(self.db,'rpc_rows',[]):
+        self.private(await self.issue(),503)
+      self.assertEqual([name for name,_ in self.db.calls],['issue_private_media_grant'])
+      for fields, status in [({'user_id':OTHER_SESSION},404),({'discarded_at':'now'},404),
+                             ({'storage_state':'pruned'},404),({'playback_path':OTHER_SESSION+'/x.mp4'},403)]:
+        with self.subTest(fields=fields), patch.dict(self.db.rows['videos'][0],fields):
+          failure = await self.issue()
+          self.private(failure,status)
+          self.assertNotIn('set-cookie',failure.headers)
+      self.factory.assert_not_called()

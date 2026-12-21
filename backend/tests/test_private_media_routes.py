@@ -24,6 +24,8 @@ ORIGIN = 'https://usepeso.com'
 API = 'https://api.usepeso.com'
 PATH = '/private-media/video/' + VIDEO + '/'
 BROWSER_PATH = '/private-media/session/' + SESSION + '/video/' + VIDEO + '/'
+REVISION = 'a' * 64
+PLAYBACK = 'playback/' + REVISION
 TOKEN = 'A' * 43
 DATA = b'0123456789' * 200
 
@@ -46,6 +48,7 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
     self.settings = SimpleNamespace(private_media_enabled=True, private_media_public_origin=API,
       private_media_browser_origins=(ORIGIN,), cors_origins=(ORIGIN,), upload_storage_provider='supabase')
     self.service = Mock()
+    self.service.current_playback_revision.return_value = REVISION
     self.service.issue.return_value = IssuedMediaGrant(TOKEN, datetime.now(timezone.utc) + timedelta(seconds=120))
     self.service.revoke_global_session.return_value = {'scope': 'global',
       'completed_at': datetime.now(timezone.utc).isoformat(), 'replayed': False}
@@ -99,7 +102,7 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
       self.assertIn(value, cookie)
     self.assertNotIn('Domain=', cookie)
     self.assertNotIn(TOKEN, response.text)
-    self.assertEqual(response.json()['urls']['playback'], API + BROWSER_PATH + 'playback')
+    self.assertEqual(response.json()['urls']['playback'], API + BROWSER_PATH + PLAYBACK)
     self.assertEqual(response.json()['urls']['thumbnail'], API + BROWSER_PATH + 'thumbnail')
     self.service.issue.assert_called_once()
 
@@ -113,7 +116,7 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
       json={'transport': 'browser', 'asset_kinds': ['playback']})
     self.private(response, 200)
     self.assertIn('Secure', response.headers['set-cookie'])
-    self.assertEqual(response.json()['urls']['playback'], API + BROWSER_PATH + 'playback')
+    self.assertEqual(response.json()['urls']['playback'], API + BROWSER_PATH + PLAYBACK)
     self.service.issue.reset_mock()
     response = await self.client.post('http://wrong-host.invalid' + BROWSER_PATH + 'session',
       headers={'Origin': ORIGIN, 'X-Forwarded-Host': 'api.usepeso.com', 'X-Forwarded-Proto': 'https'},
@@ -179,11 +182,11 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
   async def test_browser_cookie_get_and_each_range_reauthorize_without_gzip(self):
     await self.issue()
     headers = {'Origin': ORIGIN, 'Accept-Encoding': 'gzip'}
-    response = await self.client.get(BROWSER_PATH + 'playback', headers=headers)
+    response = await self.client.get(BROWSER_PATH + PLAYBACK, headers=headers)
     self.private(response, 200)
     self.assertEqual(response.content, DATA)
     self.assertNotIn('content-encoding', response.headers)
-    response = await self.client.get(BROWSER_PATH + 'playback', headers={**headers, 'Range': 'bytes=100-1499'})
+    response = await self.client.get(BROWSER_PATH + PLAYBACK, headers={**headers, 'Range': 'bytes=100-1499'})
     self.private(response, 206)
     self.assertEqual(response.content, DATA[100:1500])
     self.assertEqual(response.headers['content-range'], f'bytes 100-1499/{len(DATA)}')
