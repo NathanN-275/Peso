@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 from app.jobs.analysis_worker import (
   AnalysisRunOutcome, AnalysisWorker, InlineAnalysisRunner,
-  InterruptibleAnalysisRunner, _LeaseHeartbeat, _run_analysis_child,
+  InterruptibleAnalysisRunner, _LeaseHeartbeat, _run_analysis_child, _signal_owned_group,
 )
 
 JOB = {'id': '55555555-5555-5555-5555-555555555555', 'video_id': '11111111-1111-1111-1111-111111111111', 'status':'processing', 'attempt_count': 1}
@@ -94,6 +94,23 @@ class SyntheticSpawnContext:
 
 
 class ChildGroupStartupTest(unittest.TestCase):
+  def test_group_signal_retries_only_transient_darwin_exit_errors(self):
+    child = MagicMock()
+    child.is_alive.return_value = False
+    with patch.object(sys, "platform", "darwin"), patch.object(os, "killpg", create=True) as send:
+      send.side_effect = [PermissionError(), PermissionError(), ProcessLookupError()]
+      with self.assertRaises(ProcessLookupError):
+        _signal_owned_group(child, 123, signal.SIGTERM)
+      self.assertEqual(send.call_count, 3)
+      send.side_effect = PermissionError()
+      with patch.object(time, "monotonic", side_effect=[1, 2]), self.assertRaises(PermissionError):
+        _signal_owned_group(child, 123, signal.SIGTERM)
+      child.is_alive.return_value = True
+      with self.assertRaises(PermissionError):
+        _signal_owned_group(child, 123, signal.SIGTERM)
+      self.assertEqual(send.call_count, 6)
+
+
   def test_child_forwards_the_supervisor_deadline(self):
     pipeline = MagicMock()
     with patch("app.jobs.analysis_worker.os.setsid", create=True), \

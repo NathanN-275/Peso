@@ -189,6 +189,27 @@ def _run_analysis_child(
     messages.put({"type": "completed", "job_id": job_id})
 
 
+def _signal_owned_group(process: multiprocessing.Process, group: int, sig: int) -> None:
+  # macOS can return EPERM while the child and orphaned descendants
+  # are being reaped. Only retry after confirming the child has exited.
+  retry_until = None
+  while True:
+    try:
+      os.killpg(group, sig)
+      return
+    except PermissionError:
+      if sys.platform != "darwin":
+        raise
+      if retry_until is None:
+        process.join(timeout=0.25)
+        if process.is_alive():
+          raise
+        retry_until = time.monotonic() + 0.25
+      elif time.monotonic() >= retry_until:
+        raise
+      time.sleep(0.01)
+
+
 class InterruptibleAnalysisRunner:
   """Run one analysis in a process that can be terminated at its hard deadline."""
 
@@ -233,19 +254,7 @@ class InterruptibleAnalysisRunner:
       # The child owns this process group; FFmpeg descendants share it.
       if owned_group is not None:
         try:
-          sig = signal.SIGKILL if kill else signal.SIGTERM
-          try:
-            os.killpg(owned_group, sig)
-          except PermissionError:
-            # Darwin can return EPERM for a group containing only an unreaped
-            # child. Reap it and retry so any remaining descendants still get
-            # the signal and genuine permission errors propagate.
-            if sys.platform != "darwin":
-              raise
-            process.join(timeout=0.25)
-            if process.is_alive():
-              raise
-            os.killpg(owned_group, sig)
+          _signal_owned_group(process, owned_group, signal.SIGKILL if kill else signal.SIGTERM)
           return
         except ProcessLookupError:
           pass
