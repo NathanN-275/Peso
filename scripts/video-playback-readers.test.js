@@ -185,6 +185,7 @@ test('actual legacy API refuses playback minting when private media is enabled',
   const api = load('lib/backendApi.ts', {
     'react-native': { Platform: { OS: 'web' } }, './privateMediaLifecycle': require('../lib/privateMediaLifecycle'),
     './privateMediaLogout': require('../lib/privateMediaLogout'), './backendConfig': { getBackendApiUrl: () => BACKEND },
+    './stagingApiRequestPolicy': require('../lib/stagingApiRequestPolicy'),
     './videoRequestPayloadPolicy': require('../lib/videoRequestPayloadPolicy'), './backendErrorPolicy': require('../lib/backendErrorPolicy'),
   }, { __DEV__: false, process: { env: { EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED: 'true' } }, fetch: async () => { calls++; } });
   await assert.rejects(api.getVideoPlaybackUrl(VIDEO, 'token'), /private media session/);

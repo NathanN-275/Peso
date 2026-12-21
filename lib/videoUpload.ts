@@ -20,6 +20,7 @@ import {
 } from './pinTrackingCapabilityPolicy';
 import { supabase, supabaseConfigError } from './supabase';
 import { normalizePositiveDurationMs } from './videoDurationPolicy';
+import { isStagingBrowserApiRequest } from './stagingApiRequestPolicy';
 import {
   QUALITY_PREFLIGHT_THRESHOLD_VERSION,
   requiresQualityPreflight,
@@ -682,15 +683,20 @@ export async function uploadVideoForAnalysis({
         reservation,
         accessToken
       );
+      const backendUrl = getBackendApiUrl();
       const uploadUrl = resolveReservedUploadUrl(
         reservation.upload_url,
-        getBackendApiUrl(),
+        backendUrl,
         reservation.upload_authentication
       );
+      const stagingAccess = reservation.upload_authentication === 'bearer'
+        && isStagingBrowserApiRequest(
+          Platform.OS, typeof window === 'undefined' ? undefined : window.location.origin, backendUrl, uploadUrl
+        );
       uploadResponse = await measureSubmissionPhase('transfer', () => fetch(uploadUrl, {
         ...uploadRequest,
         signal: controller.signal,
-        credentials: 'omit',
+        credentials: stagingAccess ? 'include' : 'omit',
         redirect: 'error',
       }));
     } catch {

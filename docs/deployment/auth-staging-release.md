@@ -21,6 +21,23 @@ examples below describe the previous branch-deploy path.
 [Current runtime boundary](web-mvp-runtime.md) ·
 [Live release gates](public-beta-acceleration-plan-20261105.md)
 
+### Owner sign-in for the dedicated staging API
+
+If the separately approved Cloudflare Access gate is active, first visit
+`https://api-staging.usepeso.com/videos/capabilities` in a top-level tab in the
+same browser profile, and complete the owner Access login. A subsequent Peso
+401 is expected there without app credentials. Return to
+`https://staging.usepeso.com/app` and sign in to the isolated Peso Account as
+usual. If the Access session expires, revisit the API in a top-level tab
+before retrying. Do not add Access service tokens to the Web App.
+
+The Web App sends Access credentials with its API calls only from the exact
+staging origin to the exact staging backend. The API still requires normal
+Peso account and media authorization. Verify exact-origin credentialed CORS
+preflight, reservation / direct API PUT / completion, and protected playback
+and seeking in real Safari and Chrome before counting this as hosted
+acceptance. The transport tests exercise mocked network responses only.
+
 ## Staging test boundary
 
 Prepare the existing isolated staging boundary in this order.

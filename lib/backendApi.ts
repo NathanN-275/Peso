@@ -23,6 +23,7 @@ import {
   buildRegisterUploadedVideoPayload,
 } from './videoRequestPayloadPolicy';
 import { getBackendErrorMessage } from './backendErrorPolicy';
+import { isStagingBrowserApiRequest } from './stagingApiRequestPolicy';
 
 let loggedBackendConfig = false;
 const PLAYBACK_URL_CACHE_TTL_MS = 2 * 60 * 1000;
@@ -251,9 +252,13 @@ async function requestJson<T>(path: string, accessToken?: string, init: BackendR
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(initHeaders ?? {}),
     };
-    const requestOptions = {
+    const stagingAccess = isStagingBrowserApiRequest(
+      Platform.OS, typeof window === 'undefined' ? undefined : window.location.origin, backend.url, requestUrl
+    );
+    const requestOptions: RequestInit = {
       ...fetchInit,
       headers,
+      ...(stagingAccess ? { credentials: 'include', redirect: 'error' } : {}),
     };
 
     try {
