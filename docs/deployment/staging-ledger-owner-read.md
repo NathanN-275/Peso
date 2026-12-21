@@ -38,3 +38,22 @@ unreviewable access path, stop and leave the live ledger check deferred.
 
 References: [PostgreSQL GRANT](https://www.postgresql.org/docs/18/sql-grant.html)
 and [Supabase database token scope](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration/database-token-access-for-trusted-partners).
+
+## Read-only staging catalog result | December 20, 20:13 ET
+
+One approved private SQL Editor scratch query selected only aggregate catalog
+metadata on the verified staging project and confirmed the expected database
+and dashboard audit identity. The proposed role was absent; both intended
+ledger column definitions were present (no ledger rows read). `PUBLIC`
+has database temporary-table permission. One non-system schema granted
+`PUBLIC` usage. In those shared schemas, the audit counted zero relations
+or columns with direct `PUBLIC` grants and zero security-definer functions
+with `PUBLIC` execute. These limited counts are not a full permission
+readback for a future role, and do not certify staging migration state.
+
+**Hold.** The existing strict reader requires no temporary-table privilege.
+A new login would inherit it through `PUBLIC`, so do not provision a login
+or alter shared defaults for this check. Leave the staging ledger workflow
+inactive and continue other pilot preparation. The only dashboard artifact
+created was the approved private query draft; no data, grants, settings,
+production, or migration history were touched.
