@@ -63,3 +63,34 @@ approvals.
   These are scratch disk timings only, with no encryption, independent
   device, external drive, database restore, or hosted data. Do not
   extrapolate to a production freeze or claim the window fits.
+
+### December 20 isolated PostgreSQL timing run
+
+One approved local Docker rehearsal used the cached stock PostgreSQL 17
+image with no network, published ports or host bindings. Repo fixture Auth
+and minimal Storage catalog stand-ins were synthetic. The migration sources
+and manifest match candidate `af79dbd6`; all 52 SQL digests were checked and
+only the Azure-only migration was excluded from the selected 51. The cached
+Supabase database image attempt stopped when the expected Auth and Storage
+tables did not initialize in that standalone container. No migration SQL ran
+on that attempt. Both attempts removed their own containers and verified
+cleanup; no existing container or image was changed.
+
+| Observed phase | Single local run |
+| --- | ---: |
+| Logical dump of synthetic baseline | 0.280 s |
+| Restore into separate empty fixture database and verify rows/ledger | 0.754 s |
+| Read-only ledger/catalog preview | 0.339 s |
+| Direct apply of exact 30 selected SQL files and update fixture ledger | 9.376 s |
+| Read back 51 ledger entries, unchanged 8,192 fixture rows and admission singleton presence | 0.399 s |
+| Discard migrated fixture and restore to the verified 21-entry baseline | 0.931 s |
+
+Catalog preview checked the ordered 21-to-30 split without mutation. This was
+not a hosted or Supabase CLI preview. The dump was a PostgreSQL custom archive,
+not the production six-export packet. No real Auth, Storage bytes, encryption,
+independent device, live rollback, or admission-closed state was verified.
+Fixture replacement was safe because the migrated database was disposable;
+it is not a license to drop or restore over production. Do not use these
+single-run times as the maintenance-window estimate. Keep the next
+representative isolated rehearsal and any protected-copy verification under
+their own approvals.
