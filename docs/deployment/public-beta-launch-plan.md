@@ -123,10 +123,11 @@ The existing thresholds and candidate/artifact matching requirements still apply
    hook, and IPv4/IPv6, spoofing and expiry failure tests at signup.
 9. **Guardrails:** retention/cleanup, budget alerts and intake stop, delivery,
    accepted-job draining, quotas and monitoring acceptance.
-10. **Render cutover:** approved fresh production API and worker identities,
-    matching PesoDatabase credentials, manual deployment, API readiness then
-    worker acceptance and two longest-clip measurements. Retain the old pair
-    suspended.
+10. **Render cutover:** accept the owner-only health pilot separately from the
+    Web Beta. The Web Beta requires an independently reviewed, privately
+    accepted product API and matching worker, confirmed PesoDatabase binding,
+    manual deployments, and two longest-clip measurements. Retain the old
+    pair suspended.
 11. **Private Web App:** combined Netlify project, verified binding and production
     configuration, release build/budget, preview and historical URL privacy.
     Verify current login/signup shell, fonts and reload behavior; include the
@@ -176,22 +177,37 @@ pair suspended, signup and private media off, and new uploads closed.
    Verify the persisted gate is closed before deploying; startup checks the
    upload tables and requires that row to be closed even when the flag is off.
 2. Verify the deployed commit and a trusted HTTPS connection from the
-   approved browser. Check CORS and ongoing `/health/ready` responses.
+   approved browser. Check ongoing `/health/ready` responses and confirm the
+   pilot does not approve cross-origin product preflight. Positive browser
+   CORS belongs to the later product API acceptance.
    Confirm denial from an unauthorized device and off the private network.
    Verify the effective upload flag and persisted admission are both off
-   separately. A successful ongoing `/health/ready` probe is not evidence of
-   either upload control and does not probe the upload tables when the flag is off.
-3. Once those checks pass, use a separate Blueprint pointing to
-   `render-public-beta-worker.yaml` at the same reviewed commit. Expect
-   exactly one analysis worker and no API changes. If the source moved,
-   revalidate both definitions before proceeding. Verify worker startup,
-   the deployed commit and job processing under the existing approval gates.
-   Keep intake closed until separately approved.
+   separately. The health-only factory rechecks schema and closed admission
+   on readiness, but a healthy response cannot replace those readbacks,
+   prove writer freeze or establish that the web app is usable.
+3. **Stop at the owner-only pilot.** This Blueprint serves only GET
+   `/health` and GET `/health/ready`. It is not a Web Beta backend and
+   adding a worker will not give it application routes. Do not repurpose
+   the pilot, start a worker, set a web binding or enable intake on pilot approval.
+4. **Later Web Beta, separately approved:** review and pin a full product
+   API definition, authenticated/private ingress and compatible rollback
+   before any plan or deploy. Keep signup and intake closed outside separately
+   approved acceptance windows. Verify the intended API origin and that
+   actual product routes reach the intended API, not the pilot, staging or
+   the legacy pair. Require approved synthetic two-owner flows before release.
+   Public launch separately needs an approved browser-reachable product
+   ingress; the pilot’s owner-only route cannot serve beta customers.
+   Plan the matching worker separately with
+   `render-public-beta-worker.yaml`; verify both use the reviewed source
+   and intended PesoDatabase, and prove worker startup and job processing
+   in an approved window. Do not create or resume a service on this plan alone.
 
-Record both provider-assigned service IDs, each Blueprint SHA-256 and the
-reviewed source commit before verifying the [candidate binding](public-beta-candidate-binding.md).
-Update the exact ID pins in release validation and retain the committed-source
-scanner's exact-occurrence review.
+Only after private product acceptance and trusted provider readback may the
+[Web Beta binding](public-beta-candidate-binding.md) be reviewed: record site,
+API and worker deploy/artifact IDs, both Blueprint SHA-256 digests and reviewed
+source. Revalidate on source or binding drift. Prove a compatible rollback or,
+for a first release, a tested return to private/closed holding state. A
+health-only endpoint and historical service IDs are not substitutes.
 
 ## Source checkpoint and production acceptance
 

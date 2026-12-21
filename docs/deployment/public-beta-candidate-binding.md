@@ -1,15 +1,12 @@
 # Combined candidate binding
 
-Deploy the private production API from `render-public-beta.yaml` first.
-After private access and readiness checks pass, deploy the analysis worker
-from `render-public-beta-worker.yaml` under a separate approval. Both use
-`Dockerfile.mvp`, Supabase video Storage and PesoDatabase. The fresh staging
-pair uses `render-public-beta-staging.yaml` and `peso-staging`. Each pair has
-one Starter API and one 1 CPU / 2 GB worker with automatic deployment off.
-The historical pair stays suspended. The
-[deployment plan](public-beta-launch-plan.md) defines provisioning approvals and
-the exact source verification. The
-[MVP runtime boundary](web-mvp-runtime.md) covers Azure exclusion.
+The owner-only pilot from `render-public-beta.yaml` is health-only. Never
+bind it to the Web Beta, even with an analysis worker. The full product API
+definition, authenticated/private ingress, compatible rollback, and matching
+worker are a separate release gate in the [deployment plan](public-beta-launch-plan.md).
+The staging pair uses `render-public-beta-staging.yaml` and `peso-staging`;
+it is not a production candidate. The historical pair stays suspended.
+The [MVP runtime boundary](web-mvp-runtime.md) covers Azure exclusion.
 
 Configure distinct credentials for each Supabase project. Set production
 `BACKEND_CORS_ORIGINS` to the verified private site origin. The
@@ -21,13 +18,16 @@ alert delivery and cleanup schedules have their own acceptance gates.
 
 `config/combined-web-release-binding.json` remains pending. Before marking it
 `private-candidate-verified`, record the new project's exact site ID/origin,
-verified beta API URL, fresh API and worker IDs, backend source commit and
-the API Blueprint SHA-256. Keep the separately reviewed worker Blueprint
-SHA-256 alongside the worker ID in the release evidence. An API-only
-deployment leaves the web binding pending. Replace the historical service ID pins in the
-validator and follow the exact-occurrence review for the source scanner.
-Verify provider access controls on production, previews and branches. This
-status describes private candidate infrastructure evidence only; it is not
+verified product API URL, fresh API and worker service/deploy IDs, exact
+backend source commit and both Blueprint SHA-256 digests. Bind the exact
+protected Netlify deploy/artifact to those receipts. Require private product
+acceptance against the intended database, and a verified compatible rollback
+or tested return to the private/closed holding state for a first release.
+The health-only pilot, staging, and historical suspended IDs are not valid.
+The validator keeps public-beta builds blocked regardless of pending fixture
+values. Keep the binding pending until a separate validator update and
+exact-occurrence source review pass. Verify provider access controls on
+production, previews and branches. Private candidate verification is not
 Nathan's human acceptance or launch authorization.
 
 The shared root Netlify configuration has no branch-wide staging environment.

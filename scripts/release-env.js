@@ -140,15 +140,9 @@ function validateReleaseEnv(environment, {
   }
 
   if (releaseEnvironment === 'public-beta') {
-    const { isCombinedProject } = require('./netlify-build');
-    if (!isCombinedProject(environment, combinedBinding) ||
-        combinedBinding.status !== 'private-candidate-verified' ||
-        combinedBinding.api_service_id !== 'srv-dak9ohfqj5pc73ac2ga0' ||
-        combinedBinding.worker_service_id !== 'srv-dak9ohfqj5pc73ac2g8g' ||
-        !/^[a-f0-9]{40}$/.test(combinedBinding.source_commit ?? '') ||
-        !/^[a-f0-9]{64}$/.test(combinedBinding.blueprint_sha256 ?? '')) {
-      errors.push('Public beta requires the verified private candidate binding and existing beta services.');
-    }
+    // The historical IDs and the health-only pilot are not product APIs.
+    // Reopen this gate only with a reviewed product binding and artifact receipts.
+    errors.push('Public beta is blocked until the full product API and worker binding is reviewed.');
     if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== 'https://jfgiydtrskpqxyorvvbc.supabase.co') {
       errors.push('Public beta must use Nathan\'s selected PesoDatabase project.');
     }
