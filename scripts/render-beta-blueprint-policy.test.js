@@ -51,7 +51,14 @@ test('production API and worker have independent plans, staging stays paired', (
   assert.equal(staging.length, 2);
   assert.equal(staging[0].type, 'web');
   assert.equal(staging[0].name, 'peso-public-beta-staging-api');
-  assert.equal(staging[0].healthCheckPath, '/health/ready');
+  assert.equal(staging[0].healthCheckPath, '/health');
+  assert.equal(staging[0].dockerCommand, 'python -m uvicorn app.staging_origin:create_staging_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers');
+  for (const key of ['PESO_STAGING_ACCESS_ISSUER', 'PESO_STAGING_ACCESS_AUDIENCE', 'PESO_STAGING_ACCESS_OWNER_EMAIL']) {
+    assert.deepEqual(staging[0].envVars.find(entry => entry.key === key), { key, sync: false });
+    assert.ok(!staging[1].envVars.some(entry => entry.key === key));
+    assert.ok(!api.envVars.some(entry => entry.key === key));
+    assert.ok(!workerOnly[0].envVars.some(entry => entry.key === key));
+  }
   assert.equal(staging[1].name, 'peso-public-beta-staging-worker');
 
   const preferences = require('../config/public-beta-owner-preferences.json');
@@ -80,8 +87,8 @@ test('production API and worker have independent plans, staging stays paired', (
       assert.deepEqual(env.PESO_DEPLOYMENT_ENVIRONMENT, { value: environment });
       assert.deepEqual(env.SUPABASE_URL, { value: `https://${project}.supabase.co` });
       assert.deepEqual(env.UPLOAD_STORAGE_PROVIDER, { value: 'supabase' });
-      assert.deepEqual(env.UPLOAD_RESERVATIONS_ENABLED, { value: service === api ? 'false' : 'true' });
-      assert.deepEqual(env.ANALYSIS_INTAKE_ENABLED, service === api ? { value: "false" } : undefined);
+      assert.deepEqual(env.UPLOAD_RESERVATIONS_ENABLED, { value: (service === api || service === staging[0]) ? 'false' : 'true' });
+      assert.deepEqual(env.ANALYSIS_INTAKE_ENABLED, (service === api || service === staging[0]) ? { value: "false" } : undefined);
       assert.deepEqual(env.INTAKE_STOP_PROJECTED_MONTHLY_USD, { value: String(preferences.stop_new_uploads_at_projected_monthly_usd) });
       assert.deepEqual(env.SAVED_VIDEO_STORAGE_TTL_HOURS, { value: '72' });
       assert.deepEqual(env.PRIVATE_MEDIA_ENABLED, { value: 'false' });
