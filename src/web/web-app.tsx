@@ -1021,7 +1021,15 @@ function useSavedLiftLibrary() {
     return () => controller.abort();
   }, [session?.access_token, user?.id]);
 
-  return { lifts, loading, error, refresh: () => refresh() };
+  const refreshAfterDeletion = (deletedIds: string[]) => {
+    invalidateSavedLiftLibraryCache();
+    // A failed reload must not leave confirmed deletions visible or selectable.
+    const deleted = new Set(deletedIds);
+    setLifts((current) => current.filter((lift) => !deleted.has(lift.id)));
+    return refresh();
+  };
+
+  return { lifts, loading, error, refreshAfterDeletion };
 }
 
 function LiftRow({
@@ -1384,7 +1392,7 @@ function PrivateArchiveDownload({ jobId, accessToken }: { jobId: string; accessT
 function SavedLiftsScreen() {
   const navigate = useNavigate();
   const { session, user } = useAuth();
-  const { lifts, loading, error, refresh } = useSavedLiftLibrary();
+  const { lifts, loading, error, refreshAfterDeletion } = useSavedLiftLibrary();
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState<SavedLiftView>(() => normalizeSavedLiftView(
     typeof window === 'undefined' ? null : window.localStorage.getItem('peso.saved-lifts.view')
@@ -1490,11 +1498,10 @@ function SavedLiftsScreen() {
     setActionBusy(true);
     setActionError(null);
     try {
-      await deleteSavedLifts(selectedIds, session.access_token);
-      invalidateSavedLiftLibraryCache();
+      const { deleted_lift_ids } = await deleteSavedLifts(selectedIds, session.access_token);
       setSelectedIds([]);
       setSelectionMode(false);
-      await refresh();
+      await refreshAfterDeletion(deleted_lift_ids);
     } catch (deleteError) {
       setActionError(deleteError instanceof Error ? deleteError.message : 'Unable to delete Saved Lifts.');
     } finally {
