@@ -8,6 +8,7 @@ import os
 import queue
 import signal
 import socket
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -225,7 +226,19 @@ class InterruptibleAnalysisRunner:
       # The child owns this process group; FFmpeg descendants share it.
       if owned_group is not None:
         try:
-          os.killpg(owned_group, signal.SIGKILL if kill else signal.SIGTERM)
+          sig = signal.SIGKILL if kill else signal.SIGTERM
+          try:
+            os.killpg(owned_group, sig)
+          except PermissionError:
+            # Darwin can return EPERM for a group containing only an unreaped
+            # child. Reap it and retry so any remaining descendants still get
+            # the signal and genuine permission errors propagate.
+            if sys.platform != "darwin":
+              raise
+            process.join(timeout=0.25)
+            if process.is_alive():
+              raise
+            os.killpg(owned_group, sig)
           return
         except ProcessLookupError:
           pass

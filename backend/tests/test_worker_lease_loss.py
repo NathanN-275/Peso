@@ -233,7 +233,7 @@ class LeaseRealChildTest(unittest.TestCase):
         ready_at.append(time.monotonic())
         observed_pid.append(int((root/'pid').read_text()))
         if cancel_on_ready:event.set()
-        if on_stage:on_stage(value,event,root)
+        if on_stage:on_stage(event, context.process)
       started = time.monotonic()
       with patch('app.jobs.analysis_worker.multiprocessing.get_context', return_value=context):
         result = runner.run(directory, job_id=mode, worker_id="worker", attempt_count=1, timeout_seconds=timeout, on_stage=stage, cancel_event=event)
@@ -283,20 +283,18 @@ class LeaseRealChildTest(unittest.TestCase):
     self.assertEqual(result.failure_class,'analysis_lease_lost')
 
   def test_watcher_stops_child_while_stage_rpc_is_still_blocked(self):
-    def blocked_stage(stage,event,root):
-      pid=int((root/'pid').read_text());event.set()
-      deadline=time.monotonic()+1
-      while self.process_alive(pid) and time.monotonic()<deadline:time.sleep(0.01)
-      self.assertFalse(self.process_alive(pid),'child kept running while callback blocked')
+    def blocked_stage(event, child):
+      event.set()
+      child.join(timeout=1)
+      self.assertFalse(child.is_alive(),'child kept running while callback blocked')
     result,_,_=self.run_child('sleep',on_stage=blocked_stage)
     self.assertEqual(result.failure_class,'analysis_lease_lost')
 
   def test_watcher_escalates_even_while_stage_callback_is_blocked(self):
-    def blocked_stage(stage,event,root):
-      pid=int((root/'pid').read_text());event.set()
-      deadline=time.monotonic()+3.5
-      while self.process_alive(pid) and time.monotonic()<deadline:time.sleep(0.01)
-      self.assertFalse(self.process_alive(pid),'SIGTERM-ignoring child survived blocked callback')
+    def blocked_stage(event, child):
+      event.set()
+      child.join(timeout=3.5)
+      self.assertFalse(child.is_alive(),'SIGTERM-ignoring child survived blocked callback')
     result,elapsed,_=self.run_child('ignore-term',on_stage=blocked_stage)
     self.assertEqual(result.failure_class,'analysis_lease_lost')
     self.assertLess(elapsed,5)
