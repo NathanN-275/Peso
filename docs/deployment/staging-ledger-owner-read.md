@@ -1,0 +1,15 @@
+# Owner-run staging migration history read | review only
+
+Nathan confirmed he is the sole collaborator. The proposed independent-review GitHub workflow remains inactive; do not invite anyone or relax branch, reviewer, self-review, or bypass protections. A one-time supervised direct read is a separate procedure, not a workaround for an Actions approval. It may answer a narrow staging-ledger question; it cannot close any gate that explicitly requires an independent human approval or hosted migration dry run.
+
+## Prerequisites before any live step
+
+- Confirm exact staging project, verified TLS host/CA, and the reviewed catalog (expected 52 ordered version/name pairs, including the known staging-only Azure entry). Production and the shared GitHub `student` credential are out of scope.
+- Separately approve reviewing candidate grants and, only if needed later, provisioning a staging-only login. Require minimum effective privileges before use: connect to the staging database, usage on the migration schema, and read of the version/name columns. Verify memberships, ownership, inherited and PUBLIC grants, other schemas/tables, executable write functions, temp/create, default read-only, and no elevated attributes. Do not reuse an owner credential, rely on a client transaction option to mask a writer, or change shared default grants just to make this diagnostic pass.
+- Independently bind the audited local client and CA; do not put a secret in chat, command arguments, git, or exported logs. No third party contacts or invitations. If role or client provenance cannot be verified, remain blocked; use dated dashboard evidence only as historical context.
+
+## Proposed one-time scope, pending a separate approval
+
+Up to 10 minutes and $0, current staging ledger only. The owner starts the single bounded query in an approved, reviewed local client with a temporary staging-only binding. Independently confirm effective and session identities, role scope, read-only mode and the staged connection target before the fixed query. Compare the ordered history to the expected catalog and keep only sanitized match/count evidence. No migration CLI, apply, workflow runs, production access, app data, permission edits, or repeat connection on ambiguous identity. Stop on mismatch or expiry and close the connection; remove only temporary local credential material. There is no supported live entry point in the repo's current synthetic verifier.
+
+Possible result: “52 staging ledger version/name pairs matched at [UTC].” Do not claim the ledger proves applied SQL bytes, zero pending according to the migration CLI, production schema compatibility, or launch clearance.
