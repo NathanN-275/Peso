@@ -17,3 +17,33 @@ Before scheduling cutover, record Nathan’s maximum interruption, tolerated dat
 Before apply, reserve measured time for apply, readback, and safe containment inside the approved window. If apply is partial or its outcome is unknown, do not reopen writers, restart the old API, or retry to meet the deadline. Escalate before expiry under a separately approved, time-bounded containment plan. A containment decision does not extend migration freshness or authorize another apply.
 
 Before cutover, measure the approved export/copy/second-device verification and required checks against the shorter of full-freeze + 60 minutes and the approved deadline. Reserve explicit time to stop safely. Complete the long signed/resumable drains before starting this freshness clock; never infer terminal work from a timer or lack of traffic. Never treat this checklist as permission to freeze, create/read a protected backup, restore, apply migrations, or deploy.
+
+## Cutover timing worksheet | planning only
+
+Use the earlier of the fresh-evidence deadline (verified full freeze + 60
+minutes) and Nathan's approved end time. The signed/resumable drain and
+terminal-work checks happen before freeze; do not spend the freshness window
+waiting for them. Do not budget any unknown step as zero.
+
+| Segment | Measure on a separate, authorized rehearsal | When to block |
+| --- | --- | --- |
+| Recoverability | Six SQL exports, separate Storage inventory and bytes, encrypt, copy, independent unlock/read/hash and verification. Record elapsed time and object count/bytes separately. | No representative data size, second-device verification, or proven isolated restore method. |
+| Migration preview | Fresh target/ledger readback, pinned preview and result review. Include the time needed for the separate apply decision. | The result, release SHA or target drift, or approval comes too late. |
+| Apply and verify | Exact reviewed migration chain on an isolated, compatible target; include post-apply ledger, policy and closed-intake readbacks. | Do not start if conservative time estimates plus containment leave no positive margin. |
+| Failure reserve | Record the longer of pre-apply return to the verified baseline or post-apply containment and handoff, including confirming final state. Time isolated data restoration separately. | Never use the reserve to retry or reopen after a partial or uncertain apply. |
+
+At the decision point, subtract the measured remaining steps and reserved
+containment time from the deadline. If there is no positive margin, stop before
+apply; a fresh approval cannot make stale evidence current. Example for
+checking the arithmetic only: with a 60-minute clock and 12 minutes reserved,
+at minute 29 an estimated 19 minutes of remaining work leaves zero margin
+(60 − 29 − 19 − 12), so do not start. These are invented values, not timing
+estimates or an approved window. The documented historical rehearsals are
+success/failure evidence; they are not a measured duration for this cutover.
+
+Next measurement: time export, independent verification, isolated restore,
+preview, apply/readback and each failure path separately using a disposable
+synthetic fixture with a representative byte and object count. Do not use
+production data or the reported protected drive for that rehearsal. Provision,
+cost, any provider interaction and the protected-drive check need their own
+approvals.
