@@ -127,3 +127,31 @@ This verifies a local archive round-trip and file restoration only. No second
 device, protected drive, real key custody, hosted Storage, playback route,
 network throughput, or production restore was tested. The temporary OpenSSL
 format is not a production encryption or key-management decision.
+
+### December 20 local playback recovery and owner separation
+
+The unmodified private-media browser session route, grant resolver and byte
+response on candidate `af79dbd6` were tested against cached stock Supabase
+Storage and disposable PostgreSQL. Used two different generated H.264 clips
+under the same private object path. At first the ordinary app URL served the
+old bytes. After an approved synthetic replacement, its first read at the
+same URL, with no client cache buster, served the restored bytes. Both
+responses had `Cache-Control: private, no-store`; a subsequent Range read
+returned 206 with the exact restored byte span. An independent fresh
+authenticated Storage read matched the restored checksum, and the restored
+Storage RLS policies denied the other identity.
+
+The first run used a fixture grant ledger; the second used the real migrated
+grant issue/authorize functions and actual video lookup against an isolated
+database with two synthetic account/session rows. The non-owner's grant
+request and direct playback read were denied. The second run measured 1.125s
+from synthetic replacement to completed first app read; this is not a CDN or
+user playback estimate. 36 route tests and 34 stream tests also passed.
+No existing Docker resources were modified; all rehearsal containers and
+their private networks were removed.
+
+The app client was an ASGI HTTP client, not a browser. Auth context and SDK
+transport were substituted only for this loopback fixture. No real browser
+decoder/cache, same-site TLS/cookie policy, hosted Auth or CDN, real data,
+production settings, or off-device recovery were tested. Keep the real
+browser acceptance gate open.
