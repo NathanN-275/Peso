@@ -1,0 +1,113 @@
+"""Offline HTTP contracts for the staged origin. No cloud credentials or services."""
+from dataclasses import replace
+import os
+import time
+import unittest
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+import jwt
+
+from app import main, staging_origin
+
+
+ORIGIN = "https://api-staging.usepeso.com"
+WEB_ORIGIN = "https://staging.usepeso.com"
+STAGING_URL = "https://iseqgaewjpjcxrndibep.supabase.co"
+ISSUER = "https://peso-fixture.cloudflareaccess.com"
+AUDIENCE = "1" * 64
+OWNER = "owner@example.invalid"
+TEST_ENV = {
+  "PESO_DEPLOYMENT_ENVIRONMENT": "student",
+  "PESO_STAGING_ACCESS_ISSUER": ISSUER,
+  "PESO_STAGING_ACCESS_AUDIENCE": AUDIENCE,
+  "PESO_STAGING_ACCESS_OWNER_EMAIL": OWNER,
+}
+
+
+class TestStagingOrigin(unittest.TestCase):
+  def setUp(self):
+    self.enterContext(patch.dict(os.environ, TEST_ENV))
+    settings = replace(main.settings, backend_env="production", runtime_profile="web-mvp",
+                       supabase_url=STAGING_URL, upload_reservations_enabled=False,
+                       analysis_intake_enabled=False, private_media_enabled=False,
+                       cors_origins=(WEB_ORIGIN,), cors_origin_regex=None, cors_allow_private_network=False)
+    self.enterContext(patch.object(main, "settings", settings))
+    self.db = self.enterContext(patch.object(main, "AnalysisJobRepository"))
+
+  def client(self):
+    return TestClient(staging_origin.create_staging_api(), base_url=ORIGIN, follow_redirects=False)
+
+  def test_only_shallow_liveness_is_anonymous(self):
+    with self.client() as client:
+      health = client.get("/health")
+      self.assertEqual(health.status_code, 200)
+      self.assertEqual(health.json(), {"status": "ok"})
+      self.assertEqual(health.headers["cache-control"], "no-store")
+      for method, path in (("GET", "/health/ready"), ("HEAD", "/health/ready"),
+                           ("GET", "/videos"), ("OPTIONS", "/videos"),
+                           ("POST", "/upload-reservations"), ("GET", "/health/")):
+        with self.subTest(method=method, path=path):
+          result = client.request(method, path, headers={"Origin": WEB_ORIGIN})
+          self.assertEqual(result.status_code, 403)
+          self.assertEqual(result.headers["cache-control"], "no-store")
+          self.assertNotIn("Access-Control-Allow-Origin", result.headers)
+      self.db.assert_not_called()
+
+  @classmethod
+  def setUpClass(cls):
+    cls.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(cls.signer.public_key(), as_dict=True)
+    cls.jwk = jwt.PyJWK.from_dict({**public_jwk, "kid": "test-key", "alg": "RS256"})
+
+  def access_headers(self, **overrides):
+    now = int(time.time())
+    claims = {"aud": [AUDIENCE], "iss": ISSUER, "iat": now - 2, "nbf": now - 2,
+              "exp": now + 60, "sub": "staging-owner", "email": OWNER, "type": "app",
+              **overrides}
+    return {"Cf-Access-Jwt-Assertion": jwt.encode(
+      claims, self.signer, algorithm="RS256", headers={"kid": "test-key"})}
+
+  def test_access_identity_does_not_replace_the_peso_bearer(self):
+    with patch.object(jwt.PyJWKClient, "get_signing_keys", return_value=[self.jwk]), self.client() as client:
+      result = client.get("/health/ready", headers=self.access_headers())
+      self.assertEqual(result.status_code, 200)
+      self.assertEqual(result.json(), {"status": "ready"})
+      self.db.return_value.check_readiness.assert_called_once_with()
+      self.assertEqual(client.get("/videos/storage-usage", headers=self.access_headers()).status_code, 401)
+
+  def test_stale_wrong_app_and_wrong_person_sessions_cannot_reach_readiness(self):
+    with patch.object(jwt.PyJWKClient, "get_signing_keys", return_value=[self.jwk]), self.client() as client:
+      for overrides in ({"exp": int(time.time()) - 1}, {"aud": ["2" * 64]},
+                        {"iss": "https://other.cloudflareaccess.com"},
+                        {"email": "not-owner@example.invalid"}, {"type": "org"},
+                        {"nbf": int(time.time()) + 60}):
+        with self.subTest(overrides=overrides):
+          self.assertEqual(client.get("/health/ready", headers=self.access_headers(**overrides)).status_code, 403)
+      self.db.assert_not_called()
+
+  def test_platform_probe_and_product_routes_use_different_host_policy(self):
+    with patch.object(jwt.PyJWKClient, "get_signing_keys", return_value=[self.jwk]), self.client() as client:
+      direct = {"Host": "held-staging-service.onrender.com", **self.access_headers()}
+      self.assertEqual(client.get("/health", headers=direct).status_code, 200)
+      self.assertEqual(client.get("/health/ready", headers=direct).status_code, 403)
+      self.db.assert_not_called()
+
+  def test_provider_key_unavailability_leaves_product_routes_closed(self):
+    with patch.object(jwt.PyJWKClient, "get_signing_keys", side_effect=jwt.PyJWKClientConnectionError), self.client() as client:
+      self.assertEqual(client.get("/health/ready", headers=self.access_headers()).status_code, 403)
+      self.db.assert_not_called()
+
+  def test_factory_refuses_unconfigured_and_non_staging_settings(self):
+    for key, value in (("PESO_DEPLOYMENT_ENVIRONMENT", "production"),
+                       ("PESO_STAGING_ACCESS_ISSUER", ""),
+                       ("PESO_STAGING_ACCESS_AUDIENCE", ""),
+                       ("PESO_STAGING_ACCESS_OWNER_EMAIL", "")):
+      with self.subTest(key=key), patch.dict(os.environ, {key: value}), self.assertRaises(RuntimeError):
+        staging_origin.create_staging_api()
+    for changes in ({"supabase_url": "https://jfgiydtrskpqxyorvvbc.supabase.co"},
+                    {"cors_origins": (WEB_ORIGIN, "https://wrong.example.invalid")},
+                    {"cors_allow_private_network": True}):
+      with self.subTest(changes=changes), patch.object(main, "settings", replace(main.settings, **changes)), self.assertRaises(RuntimeError):
+        staging_origin.create_staging_api()

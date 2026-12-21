@@ -246,6 +246,7 @@ function backendHarness(fetcher) {
     './privateMediaLogout': { getPrivateMediaSessionKey: () => null },
     './backendConfig': { resolveBackendApiConfig: () => ({ url: 'http://localhost:8000', source: 'test' }),
       getBackendApiUrl: () => 'http://localhost:8000', getBackendConnectionDiagnostics: () => ({}) },
+    './stagingApiRequestPolicy': require('../lib/stagingApiRequestPolicy'),
     './videoRequestPayloadPolicy': {},
     './backendErrorPolicy': { getBackendErrorMessage: (_text, status) => `HTTP ${status}` },
   }, { fetch: fetcher, console: { error() {}, warn() {}, info() {} } }, true);

@@ -6,7 +6,8 @@ services:
     plan: 0.5c-512mb
     dockerfilePath: ./Dockerfile.mvp
     dockerContext: .
-    healthCheckPath: /health/ready
+    dockerCommand: python -m uvicorn app.staging_origin:create_staging_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers
+    healthCheckPath: /health
     autoDeployTrigger: "off"
     envVars:
       - key: PESO_RUNTIME_PROFILE
@@ -21,6 +22,12 @@ services:
         value: "false"
       - key: PRIVATE_MEDIA_ENABLED
         value: "false"
+      - key: PESO_STAGING_ACCESS_ISSUER
+        sync: false
+      - key: PESO_STAGING_ACCESS_AUDIENCE
+        sync: false
+      - key: PESO_STAGING_ACCESS_OWNER_EMAIL
+        sync: false
       - key: SUPABASE_URL
         value: https://iseqgaewjpjcxrndibep.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
@@ -36,7 +43,9 @@ services:
       - key: VIDEO_BUCKET
         value: videos
       - key: UPLOAD_RESERVATIONS_ENABLED
-        value: "true"
+        value: "false"
+      - key: ANALYSIS_INTAKE_ENABLED
+        value: "false"
       - key: UPLOAD_STORAGE_PROVIDER
         value: supabase
       - key: MAX_USER_IN_PROGRESS_VIDEOS
