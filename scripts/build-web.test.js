@@ -13,7 +13,7 @@ function buildFixture(t, blocked = false) {
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ private: true, type: 'commonjs' }));
   for (const directory of ['scripts', 'web', 'bin', 'caller', 'config']) fs.mkdirSync(path.join(root, directory));
   for (const script of ['build-web.js', 'verify-marketing-build.js', 'dependency-patches.js', 'npm-audit-web-ci.js',
-    'staging-web-environment.js', 'student-environment.js']) {
+    'staging-web-environment.js', 'staging-project.js']) {
     fs.copyFileSync(path.join(__dirname, script), path.join(root, 'scripts', script));
   }
   for (const file of ['staging-web-release-binding.json', 'combined-web-release-binding.json',

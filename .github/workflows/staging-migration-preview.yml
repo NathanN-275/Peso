@@ -20,7 +20,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'NathanN-275/Peso' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && inputs.reviewed_main_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    environment: student
+    environment: staging-ledger-preview
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -32,7 +32,7 @@ jobs:
         id: tools
         env:
           REVIEWED_MAIN_SHA: ${{ inputs.reviewed_main_sha }}
-          REVIEWED_PSQL_SHA256: ${{ vars.STAGING_PSQL_SHA256 }}
+          REVIEWED_PSQL_SHA256: ${{ vars.STAGING_LEDGER_PSQL_SHA256 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -68,7 +68,7 @@ jobs:
       - name: Verify the exact staging ledger without writes
         shell: bash
         env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          STAGING_LEDGER_READBACK_DB_URL: ${{ secrets.STAGING_LEDGER_READBACK_DB_URL }}
           PESO_STAGING_CLI: ${{ steps.tools.outputs.cli }}
           PESO_STAGING_PSQL: ${{ steps.tools.outputs.psql }}
           PESO_STAGING_CA: ${{ steps.tools.outputs.ca }}

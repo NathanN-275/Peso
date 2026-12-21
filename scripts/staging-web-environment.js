@@ -1,6 +1,6 @@
 const { createHash } = require('node:crypto');
 const binding = require('../config/staging-web-release-binding.json');
-const { STUDENT_SUPABASE_URL } = require('./student-environment');
+const { STAGING_SUPABASE_URL } = require('./staging-project');
 
 const STAGING_WEB_ORIGIN = 'https://staging.usepeso.com';
 const STAGING_API_ORIGIN = 'https://api-staging.usepeso.com';
@@ -20,7 +20,7 @@ function validateStagingWebEnvironment(env, selected = binding) {
   const errors = [];
   if (!isStagingProject(env, selected) || selected.status !== 'private-config-verified'
       || selected.site_origin !== STAGING_WEB_ORIGIN || selected.api_url !== STAGING_API_ORIGIN
-      || selected.supabase_url !== STUDENT_SUPABASE_URL
+      || selected.supabase_url !== STAGING_SUPABASE_URL
       || selected.api_service_id !== STAGING_API_ID || selected.worker_service_id !== STAGING_WORKER_ID) {
     errors.push('Web staging requires the verified dedicated private project and fresh Web MVP services.');
   }
@@ -28,7 +28,7 @@ function validateStagingWebEnvironment(env, selected = binding) {
       || env.NETLIFY === 'true' || env.PULL_REQUEST === 'true') {
     errors.push('Web staging requires an external manual artifact build in the production deploy context.');
   }
-  if (env.EXPO_PUBLIC_SUPABASE_URL !== STUDENT_SUPABASE_URL
+  if (env.EXPO_PUBLIC_SUPABASE_URL !== STAGING_SUPABASE_URL
       || env.EXPO_PUBLIC_PRODUCTION_BACKEND_URL !== STAGING_API_ORIGIN
       || env.EXPO_PUBLIC_AUTH_CHALLENGE_URL !== `${STAGING_WEB_ORIGIN}/auth/turnstile/`
       || env.EXPO_PUBLIC_BACKEND_URL || env.EXPO_PUBLIC_SUPABASE_ANON_KEY
@@ -67,7 +67,7 @@ function validateStagingWebEnvironment(env, selected = binding) {
 }
 
 async function verifyStagingPublicKey(env, request = fetch) {
-  const response = await request(`${STUDENT_SUPABASE_URL}/auth/v1/settings`, {
+  const response = await request(`${STAGING_SUPABASE_URL}/auth/v1/settings`, {
     headers: { apikey: env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY },
     redirect: 'error',
     signal: AbortSignal.timeout(20000),
@@ -81,7 +81,7 @@ function stagingReleaseIdentity(env, selected = binding) {
   if (errors.length) throw new Error(errors.join('\n'));
   return { release_env: 'web-staging', site_id: selected.site_id, source_commit: env.COMMIT_REF,
     site_origin: STAGING_WEB_ORIGIN, api_url: STAGING_API_ORIGIN,
-    supabase_url: STUDENT_SUPABASE_URL, api_service_id: STAGING_API_ID,
+    supabase_url: STAGING_SUPABASE_URL, api_service_id: STAGING_API_ID,
     worker_service_id: STAGING_WORKER_ID, private_media_enabled: selected.private_media_enabled };
 }
 

@@ -18,7 +18,7 @@ NO_PENDING = ("DRY RUN: migrations will *not* be pushed to the database.\n"
 
 def fixture_url(password):
     # The parser verifies the exact staging role/host; no client connects to it.
-    role = "postgres.iseqgaewjpjcxrndibep"
+    role = "peso_staging_ledger_reader.iseqgaewjpjcxrndibep"
     host = "aws-0-us-west-2.pooler.supabase.com"
     authority = f"{role}:{quote(password, safe='')}@{host}:5432"
     return urlunsplit(("postgresql", authority, "/postgres", "sslmode=require", ""))
@@ -70,7 +70,8 @@ class StagingEvidence(unittest.TestCase):
             self.assertEqual(query["target_session_attrs"], ["read-only"])
         self.assertEqual(parse_qs(parsed.query)["default_transaction_read_only"], ["on"])
         self.assertTrue(conn.passfile_line.endswith(f":{left}\\:{right}\n"))
-        for unsafe in (secret.replace("iseqgaewjpjcxrndibep", "jfgiydtrskpqxyorvvbc"),
+        for unsafe in (secret.replace("peso_staging_ledger_reader.", "postgres."),
+                       secret.replace("iseqgaewjpjcxrndibep", "jfgiydtrskpqxyorvvbc"),
                        secret.replace(":5432", ":6543"),
                        secret.replace("us-west-2", "us-east-1"),
                        secret + "&sslmode=verify-full",
@@ -97,7 +98,7 @@ class StagingEvidence(unittest.TestCase):
         names = preview.read_migration_catalog(ROOT)
         history = [{"version": n.split("_", 1)[0], "name": n.split("_", 1)[1][:-4]} for n in names]
         observed = json.dumps({
-            "database": "postgres", "owner": "postgres", "transaction_read_only": "on",
+            "database": "postgres", "owner": "peso_staging_ledger_reader", "transaction_read_only": "on",
             "default_read_only": "on", "history": history,
         }).encode()
         source = "f583a61114f7cd9285ae5cd830a3e9a6b6434955"
@@ -108,7 +109,7 @@ class StagingEvidence(unittest.TestCase):
         def runner(argv, cwd, env, **kwargs):
             self.assertNotIn(synthetic, str(argv))
             self.assertNotIn(synthetic, str(env))
-            self.assertNotIn("SUPABASE_DB_URL", env)
+            self.assertNotIn("STAGING_LEDGER_READBACK_DB_URL", env)
             self.assertNotIn("SUPABASE_DB_PASSWORD", env)
             self.assertNotIn("SUPABASE_ACCESS_TOKEN", env)
             self.assertNotIn("PGPASSWORD", env)
@@ -161,7 +162,7 @@ class StagingEvidence(unittest.TestCase):
     def test_preprobe_writable_or_wrong_db_never_runs_preview(self):
         names = preview.read_migration_catalog(ROOT)
         history = [{"version": n.split("_", 1)[0], "name": n.split("_", 1)[1][:-4]} for n in names]
-        base = {"database":"postgres","owner":"postgres","transaction_read_only":"on",
+        base = {"database":"postgres","owner":"peso_staging_ledger_reader","transaction_read_only":"on",
                 "default_read_only":"on","history":history}
         for field,value in (("transaction_read_only","off"),("default_read_only","off"),
                             ("database","incorrect"),("owner","incorrect")):
