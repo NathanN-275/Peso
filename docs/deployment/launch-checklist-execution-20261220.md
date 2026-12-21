@@ -37,7 +37,7 @@ Legend: **Local** = local/synthetic; **Historical** = observed previously, not r
 - Infrastructure lane validates schema, policy and plans offline; does not contact providers as part of delegated source work.
 - Root reran **88 focused offline checks**: 14 pilot preflight, 18 staging, 16 drain and 40 Node release/Blueprint checks. The initial sandbox-restricted temp-file failures cleared with scratch access; no source change required.
 
-**Recommended next decision:** approve up to **10 minutes, $0**, for a read-only inventory of Peso's **GitHub Actions staging environment configuration**: environment names, required reviewers/no-bypass and branch restrictions, and names only of the proposed preview bindings. Do not touch secret values, production, or Supabase, dispatch anything, edit settings or change credentials. Stop at denied access, ambiguous target or 10 minutes; no rollback needed. This can tell us what must change before requesting a dedicated staging ledger diagnostic; it is not permission to provision or invoke one.
+**Current staging decision:** The GitHub review below is complete. Because Nathan is the only collaborator, leave the independently reviewed workflow inactive. The next narrow action is a separately approved read-only staging role/grant metadata review to determine whether an existing role meets the [owner-run staging history procedure](staging-ledger-owner-read.md). No credential values, app data, production access, grant changes, or ledger query in that review. A missing or unsuitable role is a blocker, not permission to create or broaden one.
 
 ## Staging GitHub environment readback | December 20, 18:59 ET
 
