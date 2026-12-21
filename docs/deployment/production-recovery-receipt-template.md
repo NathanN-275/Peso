@@ -35,6 +35,41 @@ first owner read mismatched; subsequent cache-bypassing reads passed. The cause
 was not established. Do not promote timing or administrative checks to browser
 acceptance.
 
+### Chrome reproduction: same URL can play old media | blocked
+
+Two separate local Chrome runs used generated MP4s through the unmodified
+browser-session route and byte response, with a synthetic origin, grant ledger
+and upstream bytes. They did not use Supabase or a real Peso sign-in. In both,
+Chrome played the old 320×240 file after a synthetic replacement when the
+player was created again with the unchanged scoped URL. In the diagnostic run,
+that second video open made zero new requests to the app's asset source.
+An ordinary credentialed fetch of the identical URL then returned the new
+file's SHA-256, and a different valid URL for the same fixture resource played
+the new 640×360 clip. Range, `private, no-store`, wrong-owner issuance and
+cookie-free read controls passed. The result is browser-side reuse in this
+fixture; no particular internal Chrome cache or hosted CDN is established.
+
+**Hold in-place private video recovery on the Web Beta acceptance path.**
+Recreating the player and adding `no-store` did not solve this case. Review a
+server-issued, opaque **content revision** in the playback URL path under its
+existing owner/session/resource cookie scope. A restored replacement must be
+written to a new immutable object and published only after independent hash
+verification; publish the pointer and the revision atomically. On every new
+read or Range, validate the live grant, exact owner/session/resource, and
+current revision before resolving Storage. Reject missing or stale revisions
+without falling back to old bytes. Thumb, export, archive, native transport,
+and logout cookie paths should not widen. Update the strict browser issuer
+parser with the exact path contract; no client nonce, query credential, raw
+provider URL, account token on byte requests or manufactured Auth session.
+
+Acceptance: one unchanged owner/Auth session and logical video, previously
+warmed playback, new server-issued content revision, first normal open plays
+the restored clip with no retry or test-only cache bypass. Check wrong owner,
+session expiry/revocation, stale URL and seek; run in Chrome and WebKit.
+A revoked response cannot retroactively recall already buffered frames, so
+also verify closing the existing player before claiming those frames are gone.
+No product code or flags were changed by this diagnosis.
+
 ## Cutover timing worksheet | planning only
 
 Use the earlier of the fresh-evidence deadline (verified full freeze + 60
