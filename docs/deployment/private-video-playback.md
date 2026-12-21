@@ -86,3 +86,30 @@ paths, native transport, or the health-only pilot for this change. Approval
 to merge source does not enable private media. The exact normal first read
 with a warmed player, restoration bytes, browser Cache/Range behavior and
 wrong-owner denial remain explicit acceptance checks with the real provider.
+
+### Local versioned playback regression
+
+The browser video issuer returns a canonical, opaque playback revision under
+the existing resource cookie path. The web issuer checks that exact URL form;
+the read route verifies the live grant and recomputes the revision from the
+current owner-scoped path before requesting Storage. Open/Range requests for
+an old revision fail closed. Other media URL forms are unchanged.
+
+On the integrated local backend and web code, **154 backend and 38 frontend
+tests passed**, including health, route, stream, thumbnail and unchanged native
+paths. TypeScript and offline browser fixture syntax also passed. The initial
+integrated test invocation included a nonexistent test module; replacing it
+with the actual health suite produced the passing result.
+
+Chrome played the restored 640×360 fixture on its first normal open with the
+same account, session and logical video after warming a different 320×240
+clip. The old revision was denied, new Range returned 206, the response
+remained private/no-store, and a second account and a cookie-free read were
+denied. These used the actual integrated route and resolver, a local test page,
+and synthetic database/Storage transport. Safari on localhost HTTP issued the
+session but did not send the production `Secure` cookie; its first Range
+returned 401. A repeat with a different **fixture-only** cookie (no `Secure`
+on local HTTP) passed the same Safari decoder, Range, old revision, and
+wrong-owner checks. Production cookie behavior was not weakened or verified
+by that Safari diagnostic. Protected same-site HTTPS, real Auth and Storage,
+immutable recovery publication and browser acceptance remain release gates.
