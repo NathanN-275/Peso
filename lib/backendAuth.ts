@@ -20,7 +20,13 @@ function formatAuthError(error: { message?: string } | null | undefined) {
   return error?.message ? ` ${error.message}` : '';
 }
 
-export async function getFreshBackendAccessToken() {
+function checkOwner(session: Session | null, expectedUserId?: string) {
+  if (expectedUserId !== undefined && session?.user?.id !== expectedUserId) {
+    throw new Error('Your sign-in session changed. Sign in again and retry the upload.');
+  }
+}
+
+export async function getFreshBackendAccessToken(expectedUserId?: string) {
   if (!supabase) {
     throw new Error(supabaseConfigError ?? 'Supabase is not configured.');
   }
@@ -35,6 +41,7 @@ export async function getFreshBackendAccessToken() {
   }
 
   const acceptedSession = await waitForAcceptedAuthSession(session);
+  checkOwner(acceptedSession, expectedUserId);
   if (acceptedSession && !sessionNeedsRefresh(acceptedSession)) {
     return acceptedSession.access_token;
   }
@@ -54,6 +61,7 @@ export async function getFreshBackendAccessToken() {
     throw new Error('You must be logged in to start analysis.');
   }
 
+  checkOwner(nextSession, expectedUserId);
   return nextSession.access_token;
 }
 
@@ -72,5 +80,5 @@ export function isBackendAuthError(error: unknown) {
 }
 
 export function backendAuthRecoveryMessage() {
-  return 'Your sign-in session expired while starting analysis. The upload was cleaned up; sign in again and try again.';
+  return 'Your sign-in session expired or changed. Sign in again and try again.';
 }
