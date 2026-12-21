@@ -47,3 +47,19 @@ synthetic fixture with a representative byte and object count. Do not use
 production data or the reported protected drive for that rehearsal. Provision,
 cost, any provider interaction and the protected-drive check need their own
 approvals.
+
+### Timing observations, not cutover estimates
+
+- September 29: six logical exports took 24 seconds; the inventory had no
+  Storage objects or bytes, and writer freeze was not independently proven.
+- November 9: the exact 30-migration CLI apply on the isolated small restore
+  took 2.22 seconds; the first recorded readback was 15.23 seconds after CLI
+  exit. No measured preview duration. November 8's final restore readback
+  occurred 46m 20s after restore commit, including grant remediation and
+  follow-up; the restore start was not recorded.
+- December 20: three same-Mac run-throughs of the existing archive checker
+  with ten synthetic objects (80 MiB total) and six fixture SQL files.
+  Slowest fixture pack/local copy: 2.44s. Slowest integrity check: 0.73s.
+  These are scratch disk timings only, with no encryption, independent
+  device, external drive, database restore, or hosted data. Do not
+  extrapolate to a production freeze or claim the window fits.
