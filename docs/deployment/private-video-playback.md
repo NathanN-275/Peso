@@ -66,3 +66,23 @@ and historical capabilities still need retirement. Same-site custom application
 and API origins, hosted SQL/provider policy, two-owner current-browser/native
 acceptance, deletion/orphan/backup settlement and all other launch gates remain
 required. The historical avatar normalizer failure remains unexplained.
+
+## Recovery publication boundary
+
+A changed video must be restored to a **new immutable object path**, not
+overwritten at the current key. Verify the restored object before atomically
+publishing the new video pointer. A browser playback revision derived from the
+resolved object path is a cache identity, not a media credential or a content
+digest. Reusing or overwriting a path, including reusing a path from a prior
+publication during rollback, defeats the revision contract. Roll back to
+known-good bytes on a newly verified immutable path. Never accept a revision
+chosen by an untrusted client as authorization or a Storage locator.
+
+Ship the revised browser issuer, reader, and strict web parser as one reviewed
+release. Keep private media disabled during any mixed-version rollout or
+rollback; the old browser playback URL must not silently recover by reading
+the unversioned path. Do not modify cookie scope, thumbnail/export/download
+paths, native transport, or the health-only pilot for this change. Approval
+to merge source does not enable private media. The exact normal first read
+with a warmed player, restoration bytes, browser Cache/Range behavior and
+wrong-owner denial remain explicit acceptance checks with the real provider.
