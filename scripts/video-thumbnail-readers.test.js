@@ -38,7 +38,7 @@ function fixture({ browser = false, fetcher, fakeTimers = false } = {}) {
   const lifecycle = {getPrivateMediaEpoch:()=>epoch,getActivePrivateMediaSessionKey:()=>active,
     registerPrivateMediaRelease(fn){releases.add(fn);return()=>releases.delete(fn);}};
   const issueValue = changes => ({resource_kind:'video',resource_id:VIDEO,
-    urls:Object.fromEntries((browser?ASSETS:['thumbnail']).map(asset=>[asset,root+encodeURIComponent(asset)])),
+    urls:Object.fromEntries((browser?ASSETS:['thumbnail']).map(asset=>[asset,root+(browser && asset==='playback'?'playback/'+'a'.repeat(64):encodeURIComponent(asset))])),
     expires_in:120,expires_at:new Date(Date.now()+120000).toISOString(),...(!browser?{media_grant:GRANT}:{}),...changes});
   const issueResponse = changes => Response.json(issueValue(changes),{headers:{'Cache-Control':CACHE}});
   const request = async (url,init) => {calls.push([url,init]); return fetcher ? fetcher(url,init,{issueResponse,issueValue,imageResponse}) : init.method==='POST'?issueResponse():imageResponse();};
