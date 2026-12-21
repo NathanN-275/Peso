@@ -10,6 +10,7 @@ import numpy as np
 from app.analysis.pose_estimator import (
   PoseEstimator,
   PoseEstimatorConfig,
+  RTMPoseBackend,
   empty_landmarks,
   landmarks_from_coco17,
   _scaled_dimensions,
@@ -28,6 +29,12 @@ from app.analysis.sampling import (
 
 
 class PoseEstimatorConfigTest(unittest.TestCase):
+  def test_fallback_uses_cpu_by_default_and_preserves_explicit_devices(self):
+    for device, expected in (("auto", "cpu"), ("cpu", "cpu"), ("cuda", "cuda"), ("mps", "mps")):
+      with self.subTest(device=device), patch.dict("sys.modules", {"rtmlib": Mock()}) as modules:
+        RTMPoseBackend(PoseEstimatorConfig(pose_fallback_device=device))
+        self.assertEqual(modules["rtmlib"].PoseTracker.call_args.kwargs["device"], expected)
+
   def test_analysis_profile_defaults_to_rollback_profile(self) -> None:
     with patch.dict(os.environ, {}, clear=True):
       profile, mode = analysis_profile_from_env()

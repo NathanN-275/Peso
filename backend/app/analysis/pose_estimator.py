@@ -326,7 +326,8 @@ class RTMPoseBackend:
         "Install rtmlib and enable POSE_FALLBACK_ENABLED=true to use it."
       ) from error
 
-    device = None if config.pose_fallback_device == "auto" else config.pose_fallback_device
+    # rtmlib 0.0.15 expects a string and defaults to CPU when omitted.
+    device = "cpu" if config.pose_fallback_device == "auto" else config.pose_fallback_device
     self._tracker = PoseTracker(
       Body,
       mode=config.pose_fallback_mode,
