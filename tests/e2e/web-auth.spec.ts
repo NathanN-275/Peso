@@ -59,6 +59,19 @@ test.beforeAll(async () => {
   recordCreated(loginUserId);
 });
 
+test('signed-out users can reach recovery and account creation with Enter', async ({ page }) => {
+  await page.goto('/app/login');
+  const recovery = page.getByRole('link', { name: 'Forgot password?' });
+  await expect(recovery).toHaveAttribute('href', '/app/reset');
+  await recovery.press('Enter');
+  await expect(page).toHaveURL(`${webBaseUrl}/app/reset`);
+  await page.goBack();
+  await page.getByRole('link', { name: 'Create an account' }).press('Enter');
+  await expect(page).toHaveURL(`${webBaseUrl}/app/signup`);
+  await page.getByRole('link', { name: 'Sign in', exact: true }).press('Enter');
+  await expect(page).toHaveURL(`${webBaseUrl}/app/login`);
+});
+
 test('invalid credentials are distinct from connectivity and CAPTCHA errors', async ({ page }) => {
   await signIn(page, loginAccount.email, `${loginAccount.password}-wrong`);
   await expect(page.getByText('Incorrect email or password. Please try again.')).toBeVisible();
