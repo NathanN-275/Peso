@@ -33,6 +33,12 @@ def create_staging_api() -> ASGIApp:
   ):
     raise RuntimeError("Staging Access requires the isolated staging web API configuration.")
 
+  # The shared API defaults to open intake when the flag is absent. Staging
+  # must declare its intended state and agree with the loaded configuration.
+  intake = os.getenv("ANALYSIS_INTAKE_ENABLED", "").strip().lower()
+  if intake not in {"true", "false"} or settings.analysis_intake_enabled != (intake == "true"):
+    raise RuntimeError("Staging requires ANALYSIS_INTAKE_ENABLED=true or false matching the loaded settings.")
+
   issuer = os.getenv("PESO_STAGING_ACCESS_ISSUER", "")
   audience = os.getenv("PESO_STAGING_ACCESS_AUDIENCE", "")
   owner_email = os.getenv("PESO_STAGING_ACCESS_OWNER_EMAIL", "")

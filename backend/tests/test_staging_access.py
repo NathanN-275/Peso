@@ -20,6 +20,7 @@ AUDIENCE = "1" * 64
 OWNER = "owner@example.invalid"
 TEST_ENV = {
   "PESO_DEPLOYMENT_ENVIRONMENT": "student",
+  "ANALYSIS_INTAKE_ENABLED": "false",
   "PESO_STAGING_ACCESS_ISSUER": ISSUER,
   "PESO_STAGING_ACCESS_AUDIENCE": AUDIENCE,
   "PESO_STAGING_ACCESS_OWNER_EMAIL": OWNER,
@@ -126,6 +127,22 @@ class TestStagingOrigin(unittest.TestCase):
     with patch.object(jwt.PyJWKClient, "get_signing_keys", side_effect=jwt.PyJWKClientConnectionError), self.client() as client:
       self.assertEqual(client.get("/health/ready", headers=self.access_headers()).status_code, 403)
       self.db.assert_not_called()
+
+  def test_factory_requires_explicit_analysis_intake_matching_loaded_settings(self):
+    for value in (None, "", "   ", "1", "on", "yes", "invalid", "true"):
+      with self.subTest(value=value), patch.dict(os.environ):
+        if value is None:
+          os.environ.pop("ANALYSIS_INTAKE_ENABLED", None)
+        else:
+          os.environ["ANALYSIS_INTAKE_ENABLED"] = value
+        with self.assertRaisesRegex(RuntimeError, "ANALYSIS_INTAKE_ENABLED"):
+          staging_origin.create_staging_api()
+
+    for enabled in (False, True):
+      settings = replace(main.settings, analysis_intake_enabled=enabled)
+      with self.subTest(enabled=enabled), patch.object(main, "settings", settings):
+        with patch.dict(os.environ, {"ANALYSIS_INTAKE_ENABLED": str(enabled).lower()}), self.client() as client:
+          self.assertEqual(client.get("/health").status_code, 200)
 
   def test_factory_refuses_unconfigured_and_non_staging_settings(self):
     for key, value in (("PESO_DEPLOYMENT_ENVIRONMENT", "production"),
