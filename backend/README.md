@@ -641,7 +641,7 @@ Use the full flag names. The combined report includes ZIP candidates in
 `storage_objects` and their estimated size in `bytes_reclaimable`.
 `expired_saved_lift_exports` counts ZIP candidates, `deleted_saved_lift_exports`
 counts ZIPs processed successfully, and `deleted_count` still counts videos.
-The combined command prints its report and exits with status 1 if either pass
+The command prints its report and exits with status 1 if any pass
 reports errors. A failed archive deletion remains eligible for retry.
 This command does not configure a schedule or settle provider backup retention.
 

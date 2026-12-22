@@ -58,9 +58,25 @@ the database reject an eventual claim.
 3. Deploy the matching API and worker with the 72-hour setting. Readiness now
    requires the outbox schema. Verify service-role execution and denial to
    anonymous/authenticated users; run two-user acceptance against actual RLS.
-4. Run `python -m app.jobs.storage_cleanup --dry-run` from `backend` against
-   staging. Review the report before an explicitly approved destructive test.
-5. Run approved cleanup through the token-protected API or existing worker job.
+4. Run `python -m app.jobs.storage_cleanup --dry-run` from `backend` (or
+   `backend/.venv/bin/python scripts/cleanup_supabase_storage.py --dry-run` from
+   the repository root) against staging. Review the report before an explicitly
+   approved destructive test.
+   > **Expired Saved Lifts ZIPs are excluded by default.** Both CLI entry points
+   > preserve opt-in semantics (`allow_abbrev=False`): pass the full
+   > `--include-expired-archives` flag to preview or process expired Saved Lifts
+   > ZIPs alongside standard video/orphan cleanup.
+   > - `python -m app.jobs.storage_cleanup --dry-run --include-expired-archives`
+   >   previews both passes; omit `--dry-run` only when deletion is approved.
+   > - `backend/.venv/bin/python scripts/cleanup_supabase_storage.py --include-expired-archives`
+   >   remains dry-run unless `--confirm` is also passed (`--dry-run` always wins
+   >   over `--confirm`).
+   > - Both commands print the JSON report and exit with status `1` whenever
+   >   `report["errors"]` is non-empty, with or without
+   >   `--include-expired-archives`. Failed archive deletions remain eligible for
+   >   retry.
+5. Run approved cleanup through the token-protected API (`POST /videos/cleanup-expired`,
+   which always runs both passes) or the CLI job above.
    Scheduling and provider identity must be verified before public launch; no
    paid cron service is implicitly authorized by this implementation.
 6. Monitor oldest outbox age, pending count and cleanup errors. Pending media

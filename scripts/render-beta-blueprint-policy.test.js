@@ -88,7 +88,7 @@ test('production API and worker have independent plans, staging stays paired', (
       assert.deepEqual(env.SUPABASE_URL, { value: `https://${project}.supabase.co` });
       assert.deepEqual(env.UPLOAD_STORAGE_PROVIDER, { value: 'supabase' });
       assert.deepEqual(env.UPLOAD_RESERVATIONS_ENABLED, { value: (service === api || service === staging[0]) ? 'false' : 'true' });
-      assert.deepEqual(env.ANALYSIS_INTAKE_ENABLED, (service === api || service === staging[0]) ? { value: "false" } : undefined);
+      assert.deepEqual(env.ANALYSIS_INTAKE_ENABLED, (service === api || service === staging[0] || service === staging[1]) ? { value: "false" } : undefined);
       assert.deepEqual(env.INTAKE_STOP_PROJECTED_MONTHLY_USD, { value: String(preferences.stop_new_uploads_at_projected_monthly_usd) });
       assert.deepEqual(env.SAVED_VIDEO_STORAGE_TTL_HOURS, { value: '72' });
       assert.deepEqual(env.PRIVATE_MEDIA_ENABLED, { value: 'false' });
