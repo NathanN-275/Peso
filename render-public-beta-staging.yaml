@@ -2,6 +2,7 @@
 services:
   - type: web
     name: peso-public-beta-staging-api
+    # Confirm live service region in Render dashboard before activation (peso-staging Supabase is us-west-2).
     runtime: docker
     plan: 0.5c-512mb
     dockerfilePath: ./Dockerfile.mvp
@@ -91,8 +92,12 @@ services:
         value: "72"
       - key: VIDEO_BUCKET
         value: videos
+      # Mirrors render-public-beta-worker.yaml; worker serves no HTTP and only reads this in check_readiness().
       - key: UPLOAD_RESERVATIONS_ENABLED
         value: "true"
+      # Explicit closed default for parity with API; worker defaults to true in config.py if omitted.
+      - key: ANALYSIS_INTAKE_ENABLED
+        value: "false"
       - key: UPLOAD_STORAGE_PROVIDER
         value: supabase
       - key: MAX_USER_IN_PROGRESS_VIDEOS
