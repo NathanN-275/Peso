@@ -280,6 +280,35 @@ class AnalysisWorkerTest(unittest.TestCase):
     )
     jobs.complete.assert_called_once_with(JOB_ID, "worker-test", attempt_count=1)
 
+  def test_stop_during_analysis_finishes_current_job_without_claiming_another(self) -> None:
+    jobs = MagicMock()
+    jobs.recover_expired.return_value = {"retried_count": 0, "failed_count": 0}
+    jobs.video_duration_ms.return_value = 30_000
+    jobs.progress.return_value = True
+    jobs.complete.return_value = True
+    runner = MagicMock()
+    worker = AnalysisWorker(jobs=jobs, runner=runner, worker_id="worker-test")
+
+    def claim(*_args, **_kwargs):
+      if jobs.claim.call_count > 1:
+        worker.stop_event.set()  # Bound the loop if shutdown regresses.
+        return None
+      return {"id": JOB_ID, "video_id": VIDEO_ID, "status": "processing", "attempt_count": 1}
+
+    def run(_video_id, *, cancel_event, **_kwargs):
+      worker.stop()
+      self.assertFalse(cancel_event.is_set())
+      return AnalysisRunOutcome(True)
+
+    jobs.claim.side_effect = claim
+    runner.run.side_effect = run
+    worker.run_forever()
+
+    jobs.claim.assert_called_once()
+    runner.run.assert_called_once()
+    jobs.complete.assert_called_once_with(JOB_ID, "worker-test", attempt_count=1)
+    jobs.fail.assert_not_called()
+
   def test_idle_worker_does_not_run_analysis(self) -> None:
     jobs = MagicMock()
     jobs.claim.return_value = None
