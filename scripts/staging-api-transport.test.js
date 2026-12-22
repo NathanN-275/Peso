@@ -51,7 +51,7 @@ const CONTENT = '/upload-reservations/fixture/content';
 
 async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
   auth = 'bearer', transferPath = CONTENT, calls: history, afterTransfer, refreshed = null,
-  afterCapabilities, afterReservation, transferStatus = 200, initialOwner = 'fixture' } = {}) {
+  afterCapabilities, afterReservation, signal, duringTransfer, transferStatus = 200, initialOwner = 'fixture' } = {}) {
   const { calls, env } = transport({ platform, browserOrigin, backend });
   const session = { access_token: TOKEN, user: { id: initialOwner }, expires_at: 4000000000 };
   const authClient = {
@@ -67,6 +67,7 @@ async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
       calls.push([url, init]);
       history?.push([init.method ?? 'GET', init.headers.Authorization]);
       if (init.method === 'PUT') {
+        duringTransfer?.(init.signal);
         afterTransfer?.(session);
         return new Response(null, { status: transferStatus });
       }
@@ -101,7 +102,7 @@ async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
   }, uploadEnv);
   const result = await video.uploadVideoForAnalysis({
     asset: { uri: 'blob:fixture', file: CLIP, fileSize: CLIP.size, fileName: CLIP.name, mimeType: CLIP.type },
-    exercise: 'Squat', angle: 'Side',
+    exercise: 'Squat', angle: 'Side', signal,
   });
   assert.equal(result.videoId, 'fixture-video');
   return calls;
@@ -196,4 +197,33 @@ test('changing accounts while reserving stops both signed and bearer transfers',
     }), /sign-in session/);
     assert.deepEqual(calls, [['POST', 'Bearer ' + TOKEN]]);
   }
+});
+
+test('leaving before reservation sends no video or reservation request', async () => {
+  const controller = new AbortController();
+  const calls = [];
+  controller.abort();
+  await assert.rejects(upload({ calls, signal: controller.signal }), /cancelled/);
+  assert.deepEqual(calls, []);
+});
+
+test('leaving during reservation releases capacity without starting a PUT', async () => {
+  const controller = new AbortController();
+  const calls = [];
+  await assert.rejects(upload({
+    calls, signal: controller.signal, afterReservation() { controller.abort(); },
+  }), /cancelled/);
+  assert.deepEqual(calls.map(([method]) => method), ['POST', 'DELETE']);
+});
+
+test('leaving during a PUT aborts the transfer and skips verification even if fetch resolves', async () => {
+  const controller = new AbortController();
+  const calls = [];
+  let transferSignal;
+  await assert.rejects(upload({
+    calls, signal: controller.signal,
+    duringTransfer(signal) { transferSignal = signal; controller.abort(); },
+  }), /cancelled/);
+  assert.equal(transferSignal.aborted, true);
+  assert.deepEqual(calls.map(([method]) => method), ['POST', 'PUT', 'DELETE']);
 });
