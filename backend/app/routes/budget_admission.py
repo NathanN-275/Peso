@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from ..services.config import get_settings
@@ -31,7 +31,11 @@ class IntakeMeasurement(BaseModel):
   storage_used_bytes: int = Field(ge=0, strict=True)
 
 
-@router.post("/evaluate")
+def _require_budget_token(x_budget_token: str | None = Header(default=None)) -> None:
+  _authorize_budget_token(x_budget_token)
+
+
+@router.post("/evaluate", dependencies=[Depends(_require_budget_token)])
 def evaluate_budget_admission(
   measurement: IntakeMeasurement,
   x_budget_token: str | None = Header(default=None),

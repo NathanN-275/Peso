@@ -51,6 +51,20 @@ class IntakeStopTest(TestCase):
         else:
           self.client.rpc.assert_not_called()
 
+  def test_evaluate_checks_budget_token_before_body_validation(self):
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+      unauth_empty = client.post('/internal/budget-admission/evaluate', json={})
+      wrong_empty = client.post('/internal/budget-admission/evaluate', json={},
+                                headers={'X-Budget-Token': 'wrong'})
+      auth_empty = client.post('/internal/budget-admission/evaluate', json={},
+                               headers={'X-Budget-Token': 'test-token'})
+    self.assertEqual(unauth_empty.status_code, 401)
+    self.assertEqual(wrong_empty.status_code, 401)
+    self.assertEqual(auth_empty.status_code, 422)
+    self.client.rpc.assert_not_called()
+
   def test_projection_below_actual_is_rejected_without_changing_admission(self):
     sample = self.sample(actual_monthly_usd='50.00', projected_monthly_usd='49.99')
     app = FastAPI()
