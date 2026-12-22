@@ -51,6 +51,7 @@ const CONTENT = '/upload-reservations/fixture/content';
 
 async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
   auth = 'bearer', transferPath = CONTENT, calls: history, afterTransfer, refreshed = null,
+  limit, reportedSize = CLIP.size, useFile = true,
   afterCapabilities, afterReservation, signal, duringTransfer, transferStatus = 200, initialOwner = 'fixture' } = {}) {
   const { calls, env } = transport({ platform, browserOrigin, backend });
   const session = { access_token: TOKEN, user: { id: initialOwner }, expires_at: 4000000000 };
@@ -61,7 +62,7 @@ async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
   };
   const authModule = { supabase: { auth: authClient }, waitForAcceptedAuthSession: async value => value };
   const resolveBackendApiConfig = () => ({ url: backend, source: 'fixture' });
-  const uploadEnv = { ...env, console: { log() {}, warn() {}, error() {} },
+  const uploadEnv = { ...env, process: { env: { EXPO_PUBLIC_MAX_VIDEO_UPLOAD_BYTES: limit?.toString() } }, console: { log() {}, warn() {}, error() {} },
     fetch: async (url, init) => {
       if (url === 'blob:fixture') return new Response(CLIP);
       calls.push([url, init]);
@@ -101,7 +102,7 @@ async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
     './supabase': authModule,
   }, uploadEnv);
   const result = await video.uploadVideoForAnalysis({
-    asset: { uri: 'blob:fixture', file: CLIP, fileSize: CLIP.size, fileName: CLIP.name, mimeType: CLIP.type },
+    asset: { uri: 'blob:fixture', file: useFile ? CLIP : undefined, fileSize: reportedSize, fileName: CLIP.name, mimeType: CLIP.type },
     exercise: 'Squat', angle: 'Side', signal,
   });
   assert.equal(result.videoId, 'fixture-video');
@@ -226,4 +227,14 @@ test('leaving during a PUT aborts the transfer and skips verification even if fe
   }), /cancelled/);
   assert.equal(transferSignal.aborted, true);
   assert.deepEqual(calls.map(([method]) => method), ['POST', 'PUT', 'DELETE']);
+});
+
+test('web checks actual file and URI blob bytes before reserving despite stale picker metadata', async () => {
+  for (const useFile of [true, false]) {
+    const calls = [];
+    await assert.rejects(upload({ calls, useFile, limit: CLIP.size - 1, reportedSize: 1 }), /limit/);
+    assert.deepEqual(calls, []);
+    const accepted = await upload({ useFile, limit: CLIP.size });
+    assert.equal(JSON.parse(accepted[0][1].body).size_bytes, CLIP.size);
+  }
 });

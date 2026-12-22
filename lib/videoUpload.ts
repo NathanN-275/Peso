@@ -296,7 +296,8 @@ async function resolveFileSizeFromUri(uri: string) {
 }
 
 async function resolveAssetFileSize(asset: UploadableVideoAsset) {
-  // Prefer picker metadata on web, then fall back to the file itself.
+  // The browser File is authoritative when picker metadata is stale.
+  if (Platform.OS === 'web' && asset.file) return asset.file.size;
   if (Platform.OS === 'web' && typeof asset.fileSize === 'number' && !Number.isNaN(asset.fileSize)) {
     return asset.fileSize;
   }
@@ -647,10 +648,13 @@ export async function uploadVideoForAnalysis({
   const preparedVideo = await prepareVideoForUpload(asset, onStatusChange);
   checkCancellation();
 
-  if (preparedVideo.finalSizeBytes > MAX_UPLOAD_BYTES) {
+  const uploadSource = await resolveUploadSource(preparedVideo.asset);
+  checkCancellation();
+  // URI-backed assets can resolve to a different size than the picker reported.
+  if (uploadSource.sizeBytes > MAX_UPLOAD_BYTES) {
     logVideoUploadWarning('Upload flow stopped because the prepared file is still too large.', {
       originalSizeBytes: preparedVideo.originalSizeBytes,
-      finalSizeBytes: preparedVideo.finalSizeBytes,
+      finalSizeBytes: uploadSource.sizeBytes,
       reason: 'prepared_file_still_too_large',
     });
 
@@ -659,7 +663,6 @@ export async function uploadVideoForAnalysis({
     );
   }
 
-  const uploadSource = await resolveUploadSource(preparedVideo.asset);
   logVideoUploadDebug('Uploading prepared video file.', {
     fileName: uploadSource.fileName,
     contentType: uploadSource.contentType,
