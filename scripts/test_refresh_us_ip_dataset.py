@@ -24,6 +24,7 @@ NOW = datetime(2026, 10, 29, 12, tzinfo=timezone.utc)
 RELEASE = "2026-10"
 DEADLINE = datetime(2026, 11, 5, tzinfo=timezone.utc)
 PROJECT = "jfgiydtrskpqxyorvvbc"
+STAGING_PROJECT = "iseqgaewjpjcxrndibep"
 BASE_ROWS = [
     ("8.8.8.3", "8.8.8.6", "US"),
     ("8.8.8.7", "8.8.8.7", "CA"),
@@ -278,6 +279,58 @@ class DatabaseConnectionTests(unittest.TestCase):
         self.decode.assert_not_called()
         self.connect.assert_not_called()
 
+    def test_default_environment_mapping_and_explicit_url(self):
+        self.assertEqual(refresh.PROJECT_BY_ENVIRONMENT,
+                         {"production": PROJECT, "staging": STAGING_PROJECT})
+        self.decode.return_value = dict(self.direct)
+        refresh.connect_database("fixture-explicit-url")
+        self.decode.assert_called_once_with("fixture-explicit-url")
+        self.assertEqual(self.connect.call_args.kwargs["host"], f"db.{PROJECT}.supabase.co")
+        self.assertEqual(self.connect.call_args.kwargs["sslmode"], "verify-full")
+
+    def test_staging_accepts_only_staging_direct_and_session_pooler(self):
+        staging_direct = dict(self.direct, host=f"db.{STAGING_PROJECT}.supabase.co")
+        staging_pooler = dict(self.direct, host="aws-0-us-west-2.pooler.supabase.com",
+                              user=f"postgres.{STAGING_PROJECT}", port="5432", sslmode="disable")
+        for values in (staging_direct, staging_pooler):
+            with self.subTest(host=values["host"]):
+                self.decode.return_value = dict(values)
+                refresh.connect_database("fixture-explicit-url", environment="staging")
+                self.assertEqual(self.connect.call_args.kwargs,
+                                 dict(values, port="5432", sslmode="verify-full", sslrootcert="system",
+                                      connect_timeout=15, autocommit=True, prepare_threshold=None))
+
+    def test_cross_environment_and_unknown_environment_are_rejected(self):
+        staging_direct = dict(self.direct, host=f"db.{STAGING_PROJECT}.supabase.co")
+        staging_pooler = dict(self.direct, host="aws-0-us-west-2.pooler.supabase.com",
+                              user=f"postgres.{STAGING_PROJECT}")
+        prod_pooler = dict(self.direct, host="aws-0-us-east-1.pooler.supabase.com",
+                           user=f"postgres.{PROJECT}")
+        cases = [
+            ("production", staging_direct),
+            ("production", staging_pooler),
+            ("staging", self.direct),
+            ("staging", prod_pooler),
+            ("staging", dict(staging_direct, user=f"postgres.{STAGING_PROJECT}")),
+            ("staging", dict(staging_pooler, host=f"db.{STAGING_PROJECT}.supabase.co")),
+            ("student", staging_direct),
+            ("dev", self.direct),
+            ("", self.direct),
+            (None, self.direct),
+        ]
+        for environment, values in cases:
+            with self.subTest(environment=environment, host=values["host"]):
+                self.decode.return_value = dict(values)
+                with self.assertRaises(ValueError):
+                    refresh.connect_database("fixture-explicit-url", environment=environment)
+        self.connect.assert_not_called()
+
+    def test_explicit_empty_url_never_falls_back_to_env(self):
+        with self.assertRaises(ValueError):
+            refresh.connect_database("", environment="staging")
+        self.decode.assert_not_called()
+        self.connect.assert_not_called()
+
 
 class DownloadTests(unittest.TestCase):
     def setUp(self):
@@ -357,8 +410,10 @@ class ReplacementStateTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, data, *, apply=False, failure=None, local=False, replace_failure=None, evidence_failure=None, manifest_path=None):
+    def run_main(self, data, *, apply=False, environment=None, failure=None, local=False, replace_failure=None, evidence_failure=None, manifest_path=None):
         argv = ["refresh_us_ip_dataset.py", "--release", RELEASE]
+        if environment is not None:
+            argv.extend(("--environment", environment))
         self.evidence_dir = tempfile.TemporaryDirectory(prefix="peso-geo-evidence-")
         self.addCleanup(self.evidence_dir.cleanup)
         self.manifest_path = Path(manifest_path) if manifest_path else Path(self.evidence_dir.name) / "manifest.json"
@@ -402,6 +457,8 @@ class MainTests(unittest.TestCase):
         self.assertEqual(manifest["us_cidrs"], 4)
         self.assertEqual(manifest["source_us_rows"], {"4": 1, "6": 1})
         self.assertEqual(manifest["retrieval"], "official_https")
+        self.assertEqual(manifest["environment"], "production")
+        self.assertEqual(manifest["supabase_project_ref"], PROJECT)
         connection.assert_not_called()
         replace.assert_not_called()
 
@@ -456,8 +513,42 @@ class MainTests(unittest.TestCase):
         self.assertNotIn(secret, stderr)
         self.assertNotIn("secret-password", stderr)
         self.assertIn("US-IP refresh failed", stderr)
-        connection.assert_called_once_with()
+        connection.assert_called_once_with(environment="production")
         replace.assert_not_called()
+
+    def test_staging_environment_passes_target_and_records_project_ref(self):
+        status, stdout, stderr, connection, replace = self.run_main(
+            compressed(), apply=True, environment="staging")
+        self.assertEqual(status, 1)
+        self.assertEqual(stderr, "")
+        connection.assert_called_once_with(environment="staging")
+        replace.assert_called_once()
+        manifest = json.loads(stdout)
+        prepared = json.loads(self.manifest_path.read_text())
+        result = json.loads(self.manifest_path.with_name("manifest.json.result.json").read_text())
+        for record in (manifest, prepared, result):
+            self.assertEqual(record["environment"], "staging")
+            self.assertEqual(record["supabase_project_ref"], STAGING_PROJECT)
+
+    def test_abbreviated_and_invalid_environment_flags_are_rejected(self):
+        invalid_args = [
+            ["--env", "staging", "--release", RELEASE],
+            ["--envi", "production", "--release", RELEASE],
+            ["--rel", RELEASE],
+            ["--environment", "student", "--release", RELEASE],
+            ["--environment", "unknown", "--release", RELEASE],
+        ]
+        for args in invalid_args:
+            with self.subTest(args=args), contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(sys, "argv", ["refresh_us_ip_dataset.py", *args]))
+                fetch = stack.enter_context(mock.patch.object(refresh, "download"))
+                connection = stack.enter_context(mock.patch.object(refresh, "connect_database"))
+                stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                with self.assertRaises(SystemExit) as error:
+                    refresh.main()
+                self.assertEqual(error.exception.code, 2)
+                fetch.assert_not_called()
+                connection.assert_not_called()
 
 
     def test_apply_requires_manifest_before_network_or_database_activity(self):
@@ -495,7 +586,11 @@ class MainTests(unittest.TestCase):
         self.assertEqual(prepared["retrieval"], "official_https")
         self.assertTrue(prepared["apply_requested"])
         self.assertEqual(prepared["apply_outcome"], "unconfirmed")
+        self.assertEqual(prepared["environment"], "production")
+        self.assertEqual(prepared["supabase_project_ref"], PROJECT)
         self.assertEqual(result["apply_outcome"], "unknown")
+        self.assertEqual(result["environment"], "production")
+        self.assertEqual(result["supabase_project_ref"], PROJECT)
         self.assertEqual(result["attempt_id"], prepared["attempt_id"])
         self.assertEqual(result["input_manifest_sha256"], hashlib.sha256(self.manifest_path.read_bytes()).hexdigest())
         self.assertNotIn("private-password", self.manifest_path.read_text())
