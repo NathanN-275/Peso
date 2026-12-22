@@ -74,11 +74,12 @@ def create_staging_api() -> ASGIApp:
       return
     if scope["type"] != "http":
       return
-    if scope["method"] == "GET" and scope["path"] == "/health":
-      # The provider's shallow liveness probe must not require Access or hit Supabase.
+    headers = Headers(scope=scope)
+    # Render sends no Origin. Browser requests need the owner check and the
+    # product app's credentialed CORS response before an upload can start.
+    if scope["method"] == "GET" and scope["path"] == "/health" and "origin" not in headers:
       await JSONResponse({"status": "ok"}, headers=_NO_STORE)(scope, receive, send)
       return
-    headers = Headers(scope=scope)
     tokens = headers.getlist(_ACCESS_HEADER)
     # Cloudflare answers the configured browser preflight at the edge. Do not
     # exempt anonymous OPTIONS (or any product path) at the origin.

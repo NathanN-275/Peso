@@ -69,6 +69,34 @@ class TestStagingOrigin(unittest.TestCase):
     return {"Cf-Access-Jwt-Assertion": jwt.encode(
       claims, self.signer, algorithm="RS256", headers={"kid": "test-key"})}
 
+  def test_browser_health_uses_access_and_credentialed_cors_without_readiness(self):
+    # main builds CORS at import time, before setUp installs the staging settings.
+    cors = next(m for m in main.app.user_middleware if m.cls is main.CORSMiddleware)
+    self.enterContext(patch.dict(cors.kwargs, allow_origins=[WEB_ORIGIN], allow_origin_regex=None))
+    self.enterContext(patch.object(main.app, "middleware_stack", None))
+    owner = {"Origin": WEB_ORIGIN, **self.access_headers()}
+    with patch.object(jwt.PyJWKClient, "get_signing_keys", return_value=[self.jwk]), self.client() as client:
+      health = client.get("/health", headers=owner)
+      self.assertEqual(health.status_code, 200)
+      self.assertEqual(health.json(), {"status": "ok"})
+      self.assertEqual(health.headers.get("access-control-allow-origin"), WEB_ORIGIN)
+      self.assertEqual(health.headers.get("access-control-allow-credentials"), "true")
+      self.assertEqual(health.headers["cache-control"], "no-store")
+      foreign = client.get("/health", headers={**owner, "Origin": "https://other.example.invalid"})
+      self.assertNotIn("access-control-allow-origin", foreign.headers)
+      self.db.assert_not_called()
+
+  def test_browser_health_cannot_use_the_platform_probe_exception(self):
+    with patch.object(jwt.PyJWKClient, "get_signing_keys", return_value=[self.jwk]), self.client() as client:
+      for headers in ({"Origin": WEB_ORIGIN}, {"Origin": "null"}, {"Origin": ""},
+                      {"Origin": WEB_ORIGIN, **self.access_headers(email="other@example.invalid")},
+                      {"Origin": WEB_ORIGIN, "Host": "test.onrender.com", **self.access_headers()}):
+        result = client.get("/health", headers=headers)
+        self.assertEqual(result.status_code, 403)
+        self.assertNotIn("access-control-allow-origin", result.headers)
+      self.assertEqual(client.options("/health", headers={"Origin": WEB_ORIGIN}).status_code, 403)
+      self.db.assert_not_called()
+
   def test_access_identity_does_not_replace_the_peso_bearer(self):
     with patch.object(jwt.PyJWKClient, "get_signing_keys", return_value=[self.jwk]), self.client() as client:
       result = client.get("/health/ready", headers=self.access_headers())
