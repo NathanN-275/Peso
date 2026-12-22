@@ -22,6 +22,8 @@ import {
   Outlet,
   Route,
   Routes,
+  useHref,
+  useLinkClickHandler,
   useLocation,
   useNavigate,
   useParams,
@@ -69,11 +71,21 @@ import AuthChallenge from '../components/auth/AuthChallenge';
 import { AnalysisIdentity, AnalysisProgress } from './web-analysis-progress';
 import { analysisStageCopy } from '../../lib/analysisActivityPresentation';
 
-// React Native Web exposes onKeyDown beyond the native Pressable typings.
+// React Native Web exposes href and onKeyDown beyond the native Pressable typings.
 type WebPressableProps = ComponentProps<typeof Pressable> & {
+  href?: string;
   onKeyDown?: KeyboardEventHandler<HTMLElement>;
 };
 const WebPressable = Pressable as ComponentType<WebPressableProps>;
+
+// A role alone leaves a focusable div that browsers cannot activate with Enter.
+function AppLink({ to, ...props }: Omit<WebPressableProps, 'onPress' | 'href'> & { to: string }) {
+  const href = useHref(to);
+  const handleClick = useLinkClickHandler(to);
+  // React Native Web forwards the browser click event to onPress.
+  return <WebPressable {...props} accessibilityRole="link" href={href}
+    onPress={handleClick as unknown as WebPressableProps['onPress']} />;
+}
 
 const radioKeyOffsets: Record<string, number> = {
   ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1,
@@ -293,9 +305,9 @@ function AuthLayout({
     >
       <View style={[styles.authFrame, width < 760 && styles.authFrameMobile]}>
         <View style={[styles.authAside, width < 760 && styles.authAsideMobile]}>
-          <Pressable accessibilityRole="link" onPress={() => window.location.assign('/')}>
+          <WebPressable accessibilityRole="link" href="/">
             <Wordmark />
-          </Pressable>
+          </WebPressable>
           <View style={styles.authAsideCopy}>
             <Text selectable style={styles.authAsideTitle}>A clearer view of your next set.</Text>
             <Text selectable style={styles.authAsideBody}>
@@ -309,14 +321,14 @@ function AuthLayout({
           <Text accessibilityRole="header" selectable style={styles.authTitle}>{title}</Text>
           <Text selectable style={styles.authDescription}>{description}</Text>
           <View style={styles.form}>{children}</View>
-          <Pressable
+          <WebPressable
             accessibilityRole="link"
             accessibilityLabel="Return to Peso home page"
-            onPress={() => window.location.assign('/')}
+            href="/"
             style={styles.authBackLink}
           >
             <Text style={styles.inlineLink}>← Back to peso home</Text>
-          </Pressable>
+          </WebPressable>
         </View>
       </View>
       <GeoAttribution />
@@ -420,15 +432,15 @@ function LoginScreen() {
         <AuthChallenge action="login" resetSignal={captchaReset} onTokenChange={setCaptchaToken} onError={setCaptchaError} />
       </View>
       {(error || captchaError || configError) && <Text role="alert" aria-live="assertive" selectable style={styles.formError}>{error ?? captchaError ?? configError}</Text>}
-      <Pressable accessibilityRole="link" onPress={() => navigate('/reset')}>
+      <AppLink to="/reset">
         <Text style={styles.inlineLink}>Forgot password?</Text>
-      </Pressable>
+      </AppLink>
       <ActionButton label={submitting ? 'Signing in…' : error ? 'Retry sign in' : 'Sign in'} disabled={submitting || !email.trim() || !password || !captchaToken} onPress={() => void signIn()} />
       <View style={styles.formFooterRow}>
         <Text style={styles.mutedText}>New to Peso?</Text>
-        <Pressable accessibilityRole="link" onPress={() => navigate('/signup')}>
+        <AppLink to="/signup">
           <Text style={styles.inlineLink}>Create an account</Text>
-        </Pressable>
+        </AppLink>
       </View>
     </AuthLayout>
   );
@@ -498,9 +510,9 @@ function SignupScreen() {
       <ActionButton label={submitting ? 'Creating account…' : error ? 'Retry account creation' : 'Create account'} disabled={submitting || !email.trim() || password.length < 8 || !terms || !captchaToken} onPress={() => void signUp()} />
       <View style={styles.formFooterRow}>
         <Text style={styles.mutedText}>Already have an account?</Text>
-        <Pressable accessibilityRole="link" onPress={() => navigate('/login')}>
+        <AppLink to="/login">
           <Text style={styles.inlineLink}>Sign in</Text>
-        </Pressable>
+        </AppLink>
       </View>
     </AuthLayout>
   );
@@ -668,7 +680,6 @@ function Navigation({
   mobile?: boolean;
   onToggleCompact?: () => void;
 }) {
-  const navigate = useNavigate();
   const { pathname } = useLocation();
   const items = mobile ? mobileNavItems : desktopNavItems;
 
@@ -676,9 +687,9 @@ function Navigation({
     <View style={mobile ? styles.bottomNav : [styles.sidebar, compact && styles.sidebarCompact]} accessibilityLabel="Primary navigation">
       {!mobile && (
         <View style={[styles.sidebarHeader, compact && styles.sidebarHeaderCompact]}>
-          <Pressable accessibilityRole="link" onPress={() => navigate('/')} style={[styles.sidebarWordmark, compact && styles.sidebarWordmarkCompact]}>
+          <AppLink to="/" style={[styles.sidebarWordmark, compact && styles.sidebarWordmarkCompact]}>
             <Wordmark compact={compact} />
-          </Pressable>
+          </AppLink>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={compact ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -694,12 +705,11 @@ function Navigation({
         {items.map((item) => {
           const active = navItemActive(pathname, item.path);
           return (
-            <Pressable
+            <AppLink
               key={item.path}
-              accessibilityRole="link"
               accessibilityLabel={item.label}
-              accessibilityState={{ selected: active }}
-              onPress={() => navigate(item.path)}
+              aria-current={active ? 'page' : undefined}
+              to={item.path}
               style={({ pressed }) => [
                 mobile ? styles.bottomNavItem : styles.navItem,
                 active && (mobile ? styles.bottomNavItemActive : styles.navItemActive),
@@ -710,16 +720,16 @@ function Navigation({
                 <Ionicons name={item.icon} size={22} color={active ? colors.textPrimary : colors.textMuted} />
               </View>
               {(!compact || mobile) && <Text style={[styles.navLabel, active && styles.navLabelActive]}>{item.label}</Text>}
-            </Pressable>
+            </AppLink>
           );
         })}
       </View>
       {!mobile && (
         <View style={styles.sidebarFooter}>
-          <Pressable accessibilityRole="link" accessibilityLabel="Settings" onPress={() => navigate('/settings')} style={styles.navItem}>
+          <AppLink accessibilityLabel="Settings" to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined} style={styles.navItem}>
             <View style={styles.navIcon}><Ionicons name="settings-outline" size={24} color={colors.textMuted} /></View>
             {!compact && <Text style={styles.navLabel}>Settings</Text>}
-          </Pressable>
+          </AppLink>
         </View>
       )}
     </View>
@@ -1112,9 +1122,9 @@ function HomeScreen() {
       <View style={styles.sectionBlock}>
         <View style={styles.sectionTitleRow}>
           <Text accessibilityRole="header" selectable style={styles.sectionTitle}>Recent Saved Lifts</Text>
-          <Pressable accessibilityRole="link" onPress={() => navigate('/saved-lifts')}>
+          <AppLink to="/saved-lifts">
             <Text style={styles.inlineLink}>View all</Text>
-          </Pressable>
+          </AppLink>
         </View>
         <View style={styles.liftList}>
           {loading && <Text selectable style={styles.mutedText}>Loading Saved Lifts…</Text>}
@@ -1762,8 +1772,8 @@ function SettingsScreen() {
           <SettingRow title="Beta updates" description="Receive important testing and availability updates." value={updates} onChange={setUpdates} />
         </View>
         <View style={styles.settingsCard}>
-          <Pressable accessibilityRole="link" onPress={() => window.location.assign('/privacy')} style={styles.settingsLink}><Text style={styles.settingTitle}>Privacy Policy</Text><Text style={styles.liftArrow}>›</Text></Pressable>
-          <Pressable accessibilityRole="link" onPress={() => window.location.assign('/terms')} style={styles.settingsLink}><Text style={styles.settingTitle}>Terms of Use</Text><Text style={styles.liftArrow}>›</Text></Pressable>
+          <WebPressable accessibilityRole="link" href="/privacy" style={styles.settingsLink}><Text style={styles.settingTitle}>Privacy Policy</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
+          <WebPressable accessibilityRole="link" href="/terms" style={styles.settingsLink}><Text style={styles.settingTitle}>Terms of Use</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
           <Pressable accessibilityRole="button" disabled={signingOut} accessibilityState={{ disabled: signingOut, busy: signingOut }} onPress={() => void handleSignOut()} style={styles.settingsLink}><Text style={[styles.settingTitle, { color: colors.red }]}>{signingOut ? 'Signing out…' : 'Sign out'}</Text><Text style={styles.liftArrow}>›</Text></Pressable>
         </View>
       </View>
