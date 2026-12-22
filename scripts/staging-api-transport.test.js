@@ -50,14 +50,32 @@ const CLIP = new File(['fixture-video-bytes'], 'fixture.mp4', { type: 'video/mp4
 const CONTENT = '/upload-reservations/fixture/content';
 
 async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
-  auth = 'bearer', transferPath = CONTENT } = {}) {
+  auth = 'bearer', transferPath = CONTENT, calls: history, afterTransfer, refreshed = null,
+  afterCapabilities, afterReservation, transferStatus = 200, initialOwner = 'fixture' } = {}) {
   const { calls, env } = transport({ platform, browserOrigin, backend });
+  const session = { access_token: TOKEN, user: { id: initialOwner }, expires_at: 4000000000 };
+  const authClient = {
+    getUser: async () => ({ data: { user: { id: 'fixture' } } }),
+    getSession: async () => ({ data: { session } }),
+    refreshSession: async () => ({ data: { session: refreshed } }),
+  };
+  const authModule = { supabase: { auth: authClient }, waitForAcceptedAuthSession: async value => value };
   const resolveBackendApiConfig = () => ({ url: backend, source: 'fixture' });
   const uploadEnv = { ...env, console: { log() {}, warn() {}, error() {} },
     fetch: async (url, init) => {
       if (url === 'blob:fixture') return new Response(CLIP);
       calls.push([url, init]);
+      history?.push([init.method ?? 'GET', init.headers.Authorization]);
+      if (init.method === 'PUT') {
+        afterTransfer?.(session);
+        return new Response(null, { status: transferStatus });
+      }
+      if (url === backend + '/videos/capabilities') {
+        afterCapabilities(session);
+        return Response.json({ side_squat_quality_preflight: true, quality_preflight_versions: ['side-squat-preflight-v1'] });
+      }
       if (url === backend + '/upload-reservations') {
+        afterReservation?.(session);
         return Response.json({ reservation_id: 'fixture', upload_url: transferPath, upload_method: 'PUT',
           upload_authentication: auth, upload_headers: { 'Content-Type': 'video/mp4' } });
       }
@@ -75,11 +93,11 @@ async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
     'expo-constants': { default: {}, AppOwnership: { Expo: 'expo' }, __esModule: true },
     'react-native': { Platform: { OS: platform } },
     './backendApi': { ...api, getBackendApiUrl: () => backend },
-    './backendAuth': { getFreshBackendAccessToken: async () => TOKEN },
+    './backendAuth': loadClient('backendAuth.ts', { './supabase': authModule }, uploadEnv),
     './pinTrackingCapabilityPolicy': { shouldCheckPinTrackingCapability: () => false },
-    './qualityPreflightPolicy': { requiresQualityPreflight: () => false },
+    './qualityPreflightPolicy': afterCapabilities ? require('../lib/qualityPreflightPolicy') : { requiresQualityPreflight: () => false },
     './submissionTiming': { measureSubmissionPhase: (_phase, run) => run() },
-    './supabase': { supabase: { auth: { getUser: async () => ({ data: { user: { id: 'fixture' } } }) } } },
+    './supabase': authModule,
   }, uploadEnv);
   const result = await video.uploadVideoForAnalysis({
     asset: { uri: 'blob:fixture', file: CLIP, fileSize: CLIP.size, fileName: CLIP.name, mimeType: CLIP.type },
@@ -125,5 +143,57 @@ test('native, production, previews and noncanonical backends retain existing req
       ['POST', undefined, undefined], ['PUT', 'omit', 'error'], ['POST', undefined, undefined],
     ]);
     for (const [, request] of calls) assert.equal(request.headers.Authorization, 'Bearer ' + TOKEN);
+  }
+});
+
+test('a long upload refreshes for verification without repeating the transfer', async () => {
+  const calls = await upload({
+    afterTransfer(session) { session.expires_at = 1; },
+    refreshed: { access_token: 'renewed', user: { id: 'fixture' } },
+  });
+  assert.deepEqual(calls.map(([, init]) => [init.method, init.headers.Authorization]), [
+    ['POST', 'Bearer ' + TOKEN], ['PUT', 'Bearer ' + TOKEN], ['POST', 'Bearer renewed'],
+  ]);
+});
+
+test('an interrupted transfer cancels once with the renewed owner token', async () => {
+  const calls = [];
+  await assert.rejects(upload({
+    calls, transferStatus: 503, afterTransfer(session) { session.expires_at = 1; },
+    refreshed: { access_token: 'renewed', user: { id: 'fixture' } },
+  }), /upload failed/);
+  assert.deepEqual(calls, [
+    ['POST', 'Bearer ' + TOKEN], ['PUT', 'Bearer ' + TOKEN], ['DELETE', 'Bearer renewed'],
+  ]);
+});
+
+test('a changed account cannot reserve, verify or cancel another owner’s upload', async () => {
+  const calls = [];
+  await assert.rejects(upload({ calls, initialOwner: 'other' }), /sign-in session/);
+  assert.deepEqual(calls, []);
+  for (const refreshed of [null, { access_token: 'other', user: { id: 'other' } }]) {
+    const history = [];
+    await assert.rejects(upload({
+      calls: history, refreshed, afterTransfer(session) { session.expires_at = 1; },
+    }), /sign-in session|logged in/);
+    assert.deepEqual(history.map(([method]) => method), ['POST', 'PUT']);
+  }
+});
+
+test('side squat preparation rechecks the owner before reserving capacity', async () => {
+  const calls = [];
+  await assert.rejects(upload({
+    calls, afterCapabilities(session) { session.user.id = 'other'; },
+  }), /sign-in session/);
+  assert.deepEqual(calls, [['GET', 'Bearer ' + TOKEN]]);
+});
+
+test('changing accounts while reserving stops both signed and bearer transfers', async () => {
+  for (const auth of ['bearer', 'none']) {
+    const calls = [];
+    await assert.rejects(upload({
+      calls, auth, afterReservation(session) { session.user.id = 'other'; },
+    }), /sign-in session/);
+    assert.deepEqual(calls, [['POST', 'Bearer ' + TOKEN]]);
   }
 });

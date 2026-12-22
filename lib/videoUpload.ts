@@ -13,7 +13,7 @@ import {
   markVideoUploadFailed,
 } from './backendApi';
 import { measureSubmissionPhase } from './submissionTiming';
-import { getFreshBackendAccessToken } from './backendAuth';
+import { getFreshBackendAccessToken, isBackendAuthError } from './backendAuth';
 import {
   shouldCheckPinTrackingCapability,
   verifyPinTrackingCapability,
@@ -581,18 +581,20 @@ export async function uploadVideoForAnalysis({
     throw new Error('You must be logged in to upload and analyze a video.');
   }
 
-  let accessToken: string | null = null;
+  const getOwnerToken = () => getFreshBackendAccessToken(user.id);
+  let capabilityToken: string | null = null;
   const sideSquatPreflightRequired = requiresQualityPreflight({ exercise, angle });
 
   if (shouldCheckPinTrackingCapability(trackingSetup)) {
     onStatusChange?.('Checking pin tracking support...');
     try {
-      accessToken = await verifyPinTrackingCapability({
+      capabilityToken = await verifyPinTrackingCapability({
         trackingSetup,
-        getAccessToken: getFreshBackendAccessToken,
+        getAccessToken: getOwnerToken,
         fetchCapabilities: fetchVideoCapabilities,
       });
     } catch (error) {
+      if (isBackendAuthError(error)) throw error;
       logVideoUploadWarning('Unable to verify pin tracking support before upload.', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -608,8 +610,8 @@ export async function uploadVideoForAnalysis({
   if (sideSquatPreflightRequired) {
     onStatusChange?.('Checking recording quality support...');
     try {
-      accessToken ??= await getFreshBackendAccessToken();
-      const capabilities = await fetchVideoCapabilities(accessToken);
+      capabilityToken ??= await getOwnerToken();
+      const capabilities = await fetchVideoCapabilities(capabilityToken);
       const supportedVersions = capabilities.quality_preflight_versions ?? [];
       if (
         capabilities.side_squat_quality_preflight !== true
@@ -618,6 +620,7 @@ export async function uploadVideoForAnalysis({
         throw new Error('Side-view squat quality preflight is unavailable.');
       }
     } catch (error) {
+      if (isBackendAuthError(error)) throw error;
       logVideoUploadWarning('Unable to verify quality preflight support before upload.', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -651,7 +654,7 @@ export async function uploadVideoForAnalysis({
     wasCompressed: preparedVideo.wasCompressed,
   });
   onStatusChange?.('Reserving upload capacity...');
-  accessToken ??= await getFreshBackendAccessToken();
+  const accessToken = await getOwnerToken();
 
   const resolvedDurationMs =
     normalizePositiveDurationMs(durationMs)
@@ -671,8 +674,9 @@ export async function uploadVideoForAnalysis({
   }, accessToken);
 
   try {
+    const transferToken = await getOwnerToken();
     onStatusChange?.('Uploading video...');
-    // One exact-blob, create-only SAS: no read/list/delete or overwrite access.
+    // Signed storage URLs grant only one create-only transfer.
     // Do not log this URL or a fetch error object, which may contain its token.
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 180_000);
@@ -681,7 +685,7 @@ export async function uploadVideoForAnalysis({
       const uploadRequest = buildReservedUploadRequest(
         uploadSource.body,
         reservation,
-        accessToken
+        transferToken
       );
       const backendUrl = getBackendApiUrl();
       const uploadUrl = resolveReservedUploadUrl(
@@ -708,7 +712,11 @@ export async function uploadVideoForAnalysis({
       throw new Error('Private video upload failed or expired. Please try again.');
     }
     onStatusChange?.('Verifying video limits...');
-    const registeredVideo = await measureSubmissionPhase('verification', () => completeUploadReservation(reservation.reservation_id, accessToken!));
+    // Preparation and transfer can each outlast the original session token.
+    const verificationToken = await getOwnerToken();
+    const registeredVideo = await measureSubmissionPhase('verification', () =>
+      completeUploadReservation(reservation.reservation_id, verificationToken)
+    );
     logVideoUploadDebug('Video upload registration completed.', {
       videoId: registeredVideo.video_id,
       storagePath: registeredVideo.storage_path,
@@ -723,7 +731,7 @@ export async function uploadVideoForAnalysis({
     };
   } catch (error) {
     try {
-      await cancelUploadReservation(reservation.reservation_id, accessToken);
+      await cancelUploadReservation(reservation.reservation_id, await getOwnerToken());
     } catch {
       // A completed reservation is idempotent; expired unverified uploads are
       // removed by the scheduled cleanup job if cancellation cannot complete.
