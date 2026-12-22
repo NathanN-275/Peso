@@ -126,12 +126,87 @@ export async function issuePrivateVideoAsset(videoId: string, accessToken: strin
   return issueMediaAsset({ kind: 'video', id: videoId, asset }, accessToken, signal);
 }
 
+// Match the default Saved Lifts export ceiling even if a server advertises more.
+const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
+
+// WebKit can omit Sec-Fetch-User on a real link click. Use the authenticated
+// browser read route and keep the final save as a user-initiated local link.
+async function prepareArchive(lease: PrivateVideoAssetLease, id: string, signal?: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const check = () => {
+    lease.assertCurrent();
+    if (controller.signal.aborted) throw new Error(DOWNLOAD_FAILURE);
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
+  requests.add(controller);
+  const timeout = setTimeout(abort, Math.max(0, lease.expiresAt - Date.now()));
+  try {
+    check();
+    const response = await window.fetch(lease.uri, {
+      method: 'GET', credentials: 'include', redirect: 'error', cache: 'no-store',
+      signal: controller.signal, headers: { Accept: 'application/zip', 'Cache-Control': 'no-store' },
+    });
+    check();
+    const length = response.headers.get('content-length') ?? '';
+    const cache = (response.headers.get('cache-control') ?? '').toLowerCase().split(',').map(item => item.trim());
+    if (response.status !== 200 || response.redirected || !response.body
+        || response.headers.get('content-type')?.toLowerCase() !== 'application/zip'
+        || !cache.includes('private') || !cache.includes('no-store')
+        || !/^[1-9][0-9]{0,7}$/.test(length) || Number(length) > MAX_ARCHIVE_BYTES) {
+      throw new Error(DOWNLOAD_FAILURE);
+    }
+    const bytes = new Uint8Array(Number(length));
+    const reader = response.body.getReader();
+    let offset = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        check();
+        if (done) break;
+        if (!value.byteLength || value.byteLength > bytes.length - offset) throw new Error(DOWNLOAD_FAILURE);
+        bytes.set(value, offset);
+        offset += value.byteLength;
+      }
+    } finally {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    if (offset !== bytes.length) throw new Error(DOWNLOAD_FAILURE);
+    const href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      clearTimeout(expiry);
+      unregister();
+      signal?.removeEventListener('abort', release);
+      URL.revokeObjectURL(href);
+    };
+    const unregister = registerPrivateMediaRelease(release);
+    const expiry = setTimeout(release, Math.max(0, lease.expiresAt - Date.now()));
+    signal?.addEventListener('abort', release, { once: true });
+    return { href, filename: `Saved-Lifts-${id}.zip`, expiresAt: lease.expiresAt, release,
+      assertCurrent() {
+        if (released) throw new Error(DOWNLOAD_FAILURE);
+        lease.assertCurrent();
+      } };
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+    requests.delete(controller);
+    controller.abort();
+  }
+}
+
 export async function issueBrowserPrivateDownload(target: DownloadAsset, accessToken: string, signal?: AbortSignal) {
   try {
     if (Platform.OS !== 'web' || !(target.kind === 'archive' ? target.asset === 'archive'
         : target.kind === 'video' && target.asset.startsWith('export:'))) throw new Error(DOWNLOAD_FAILURE);
     const asset = encodeURIComponent(target.asset);
     const lease = await issueMediaAsset(target, accessToken, signal);
+    if (target.kind === 'archive') return await prepareArchive(lease, target.id, signal);
     const root = lease.uri.slice(0, -asset.length);
     return { href: root + 'download/' + asset, expiresAt: lease.expiresAt, assertCurrent: lease.assertCurrent };
   } catch {

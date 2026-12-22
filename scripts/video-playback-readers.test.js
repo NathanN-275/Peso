@@ -28,7 +28,7 @@ function load(relative, imports, globals = {}) {
   }, module, module.exports, ...Object.values(globals));
   return module.exports;
 }
-function issuerFixture({ browser = false, fetcher, fakeTimers = false, enabled = true, elapsedSeconds = 0 } = {}) {
+function issuerFixture({ browser = false, fetcher, archiveFetch, fakeTimers = false, enabled = true, elapsedSeconds = 0 } = {}) {
   let epoch = 0, active = KEY, backend = BACKEND;
   const releases = new Set(), timers = [], calls = [];
   const root = BACKEND + '/private-media/' + (browser ? 'session/' + SID + '/' : '') + 'video/' + VIDEO + '/';
@@ -44,7 +44,7 @@ function issuerFixture({ browser = false, fetcher, fakeTimers = false, enabled =
       registerPrivateMediaRelease: fn => { releases.add(fn); return () => releases.delete(fn); } },
     './privateMediaLogout': { getPrivateMediaSessionKey: token => token === 'original-token' ? KEY : null },
     './profilePolicy': require('../lib/profilePolicy'), './supabase': { supabaseAuthUrl: 'https://auth-fixture.invalid/auth/v1' },
-  }, { Date: { now: () => NOW + elapsedSeconds * 1000, parse: Date.parse }, process: { env: { EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED: String(enabled) } },
+  }, { window: { fetch: archiveFetch }, Date: { now: () => NOW + elapsedSeconds * 1000, parse: Date.parse }, process: { env: { EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED: String(enabled) } },
     setTimeout: fakeTimers ? fn => { timers.push(fn); return timers.length; } : setTimeout,
     clearTimeout: fakeTimers ? () => {} : clearTimeout });
   return { api, calls, root, timers, value, response,
@@ -259,22 +259,100 @@ test('browser prepares an exact authenticated export navigation without a creden
   assert.throws(lease.assertCurrent);
 });
 
+const archiveRoot = BACKEND + '/private-media/session/' + SID + '/archive/' + VIDEO + '/';
+const archiveTarget = { kind: 'archive', id: VIDEO, asset: 'archive' };
+const zip = Buffer.from('PK-fixture');
+function zipResponse(body = zip, headers = {}, status = 200) {
+  return new Response(body, { status, headers: {
+    'Content-Type': 'application/zip', 'Content-Length': String(zip.length), 'Cache-Control': CACHE, ...headers,
+  } });
+}
+function archiveFixture(archiveFetch, options = {}) {
+  const f = issuerFixture({ browser: true, archiveFetch,
+    fetcher: (_url, _init, response) => response({ resource_kind: 'archive', urls: { archive: archiveRoot + 'archive' } }),
+    ...options });
+  return { ...f, prepare: signal => f.api.issueBrowserPrivateDownload(archiveTarget, 'original-token', signal) };
+}
+
 test('archive download only accepts the exact verified archive scope and asset URL', async () => {
-  const root = BACKEND + '/private-media/session/' + SID + '/archive/' + VIDEO + '/';
-  const target = { kind: 'archive', id: VIDEO, asset: 'archive' };
+  const root = archiveRoot;
   for (const urls of [{ archive: root + 'archive' }, { archive: root + 'archive?token=secret' },
     { archive: root.replace(SID, OTHER) + 'archive' }, { archive: root + 'archive', extra: root + 'extra' }]) {
-    const f = issuerFixture({ browser: true, fetcher: (_u,_i,response) => response({ resource_kind: 'archive', urls }) });
-    const work = f.api.issueBrowserPrivateDownload(target,'original-token');
+    const reads = [];
+    const f = archiveFixture((url, init) => {
+      reads.push([url, init]);
+      return zipResponse();
+    }, { fetcher: (_u,_i,response) => response({ resource_kind: 'archive', urls }) });
+    const work = f.prepare();
     if (urls.archive === root + 'archive' && !urls.extra) {
       const lease = await work;
-      assert.equal(lease.href, root + 'download/archive');
+      assert.equal(lease.filename, 'Saved-Lifts-' + VIDEO + '.zip');
+      assert.match(lease.href, /^blob:/);
+      assert.deepEqual(Buffer.from(await (await fetch(lease.href)).arrayBuffer()), zip);
+      assert.equal(reads.length, 1);
+      const [[url, init]] = reads;
+      assert.equal(url, root + 'archive');
+      assert.equal(init.credentials, 'include');
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.cache, 'no-store');
+      assert.deepEqual(init.headers, { Accept: 'application/zip', 'Cache-Control': 'no-store' });
       assert.equal(f.calls[0][0], root + 'session');
       f.release();
       assert.throws(lease.assertCurrent);
+      await assert.rejects(fetch(lease.href));
     } else {
       await assert.rejects(work, /Unable to prepare this download/);
+      assert.equal(reads.length, 0);
     }
+  }
+});
+
+test('archive preparation rejects partial, mislabelled, unbounded and oversized reads', async () => {
+  for (const response of [
+    zipResponse(zip, {}, 206), zipResponse(zip, {}, 403),
+    zipResponse(zip, { 'Content-Type': 'text/html' }), zipResponse(zip, { 'Cache-Control': 'private' }),
+    zipResponse(zip, { 'Cache-Control': 'no-store' }), zipResponse(zip, { 'Content-Length': '' }),
+    zipResponse(zip, { 'Content-Length': '0' }), zipResponse(zip, { 'Content-Length': '52428801' }),
+    zipResponse(zip.subarray(1)), zipResponse(Buffer.concat([zip, zip])),
+  ]) {
+    await assert.rejects(archiveFixture(() => response).prepare(), /Unable to prepare this download/);
+    if (response.headers.get('content-length') === '52428801') assert.equal(response.bodyUsed, false);
+  }
+});
+
+test('archive release, abort and expiry revoke prepared URLs even without another render', async () => {
+  for (const action of ['release', 'abort', 'expiry']) {
+    const f = archiveFixture(() => zipResponse(), { fakeTimers: true });
+    const controller = new AbortController();
+    const lease = await f.prepare(controller.signal);
+    lease.assertCurrent();
+    if (action === 'release') lease.release();
+    if (action === 'abort') controller.abort();
+    if (action === 'expiry') f.timers.at(-1)();
+    assert.throws(lease.assertCurrent);
+    await assert.rejects(fetch(lease.href));
+    lease.release();
+  }
+});
+
+test('archive read cannot finish after a session change, sign-out or interruption', async () => {
+  for (const action of ['session', 'release', 'abort', 'disconnect']) {
+    const started = deferred();
+    const controller = new AbortController();
+    const f = archiveFixture((_url, init) => zipResponse(new ReadableStream({
+      start(stream) {
+        started.resolve(stream);
+        init.signal.addEventListener('abort', () => stream.error(new Error('aborted')));
+      },
+    })));
+    const work = f.prepare(controller.signal);
+    const stream = await started.promise;
+    await tick();
+    if (action === 'release') f.release();
+    if (action === 'abort') controller.abort();
+    if (action === 'disconnect') stream.error(new Error('connection lost'));
+    if (action === 'session') { f.changeSession(); stream.enqueue(zip); stream.close(); }
+    await assert.rejects(work, /Unable to prepare this download/);
   }
 });
 

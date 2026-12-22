@@ -1344,7 +1344,10 @@ function PrivateArchiveDownload({ jobId, accessToken }: { jobId: string; accessT
     if (!lease) return;
     const expiry = setTimeout(() => setLease(current => current === lease ? null : current),
       Math.max(0, lease.expiresAt - Date.now()));
-    return () => clearTimeout(expiry);
+    return () => {
+      clearTimeout(expiry);
+      if ('release' in lease) lease.release();
+    };
   }, [lease]);
 
   const prepare = async () => {
@@ -1383,7 +1386,7 @@ function PrivateArchiveDownload({ jobId, accessToken }: { jobId: string; accessT
 
   const download = ready;
   return (
-    <a href={download.href} referrerPolicy="origin"
+    <a href={download.href} download={'filename' in download ? download.filename : undefined} referrerPolicy="origin"
       style={{ color: colors.blueText, padding: 12, fontFamily: fonts.bold }}
       onClick={event => {
         try {
