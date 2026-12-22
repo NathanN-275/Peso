@@ -13,7 +13,7 @@ const REVIEWED_INPUTS = {
   'patches/dependencies/picomatch-4.0.4-nested-repetition.patch': '47461054457152aa69556acfe3cc64374382a472783ccd6380268e1d95675b21',
   'patches/dependencies/picomatch-2.3.2-nested-repetition.patch': '5df5dcccbb2c572f1de8876a33f90b2938e1dc753742fe42af46b5d50778d094',
   'scripts/dependency-patches.js': 'c2bdd5ce44576257d0869fc681ba0b1b37e9817e5ab364ca29e54108a6e7029a',
-  'package-lock.json': '5a37757152d83bc7c16136f60848e9cf8fa901e34024fbcb5569e3da3fa45b02',
+  'package-lock.json': '7f0bae127cf73ab5823aaf0d53f0379ea22397506daa961b4f53e4f79d7b9fe7',
   'patches/dependencies/manifest.json': 'c823948d53fba5591a8039ac7602889fb4c55104680d9a55b8a5e0f7fa794a1a',
   'patches/dependencies/braces-3.0.3.patch': 'e07abe26dbd330daea0e448ca1382327322dd5eccc08c5dd1a9b9f7bf5a6d699',
   'patches/dependencies/metro-0.84.4-image-size-2.patch': 'a2d3f781d7779ccba3aa961500fbb7c80724e10793dd9e7358fbe5be1f68cd25',
