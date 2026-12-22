@@ -46,6 +46,23 @@ test('the staging Web App reserves an upload with Access cookies and the Peso be
   assert.equal(request.headers.Authorization, 'Bearer ' + TOKEN);
 });
 
+test('staging avatar uploads send the profile revision even for the first photo', async () => {
+  const { api, calls } = transport();
+  const photo = new Blob(['fixture'], { type: 'image/png' });
+  for (const revision of [null, 'fixture-revision']) {
+    await api.uploadOwnProfileAvatar(TOKEN, revision, photo, photo.type);
+    const [url, request] = calls.at(-1);
+    assert.equal(url, API + '/profile/avatar');
+    assert.equal(request.method, 'POST');
+    assert.equal(request.credentials, 'include');
+    assert.equal(request.redirect, 'error');
+    assert.equal(request.headers.Authorization, 'Bearer ' + TOKEN);
+    assert.equal(request.headers['Content-Type'], photo.type);
+    assert.equal(request.headers['X-Peso-Profile-Revision'], revision ?? 'absent');
+  }
+  assert.equal(calls.length, 2);
+});
+
 const CLIP = new File(['fixture-video-bytes'], 'fixture.mp4', { type: 'video/mp4' });
 const CONTENT = '/upload-reservations/fixture/content';
 
@@ -79,7 +96,7 @@ async function upload({ platform = 'web', browserOrigin = PAGE, backend = API,
       if (url === backend + '/upload-reservations') {
         afterReservation?.(session);
         return Response.json({ reservation_id: 'fixture', upload_url: transferPath, upload_method: 'PUT',
-          upload_authentication: auth, upload_headers: { 'Content-Type': 'video/mp4' } });
+          upload_authentication: auth, upload_headers: { 'Content-Type': 'video/mp4', 'If-None-Match': '*' } });
       }
       if (url === backend + '/upload-reservations/fixture/complete') {
         return Response.json({ video_id: 'fixture-video', uploaded_size_bytes: CLIP.size });
@@ -117,6 +134,7 @@ test('the staging Web App reserves, transfers and completes a video with Access 
     [API + '/upload-reservations/fixture/complete', 'POST', 'include', 'error'],
   ]);
   assert.equal(calls[1][1].body, CLIP);
+  assert.deepEqual(calls.map(([, init]) => init.headers['If-None-Match']), [undefined, '*', undefined]);
   for (const [, request] of calls) assert.equal(request.headers.Authorization, 'Bearer ' + TOKEN);
 });
 
