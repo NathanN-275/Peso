@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 sys.path.insert(0, str(BACKEND))
 
-from app.services.storage_cleanup import StorageCleanupService  # noqa: E402
+from app.jobs.storage_cleanup import run_storage_cleanup  # noqa: E402
 
 
 def load_backend_env() -> None:
@@ -41,7 +41,8 @@ def load_backend_env() -> None:
 
 def parse_args() -> argparse.Namespace:
   parser = argparse.ArgumentParser(
-    description="Clean unnecessary Supabase Storage objects using the backend cleanup service."
+    description="Clean unnecessary Supabase Storage objects using the backend cleanup service.",
+    allow_abbrev=False,
   )
   parser.add_argument(
     "--confirm",
@@ -53,6 +54,11 @@ def parse_args() -> argparse.Namespace:
     action="store_true",
     help="Report reclaimable storage without deleting anything.",
   )
+  parser.add_argument(
+    "--include-expired-archives",
+    action="store_true",
+    help="Also process expired Saved Lifts ZIPs. Without --confirm, this only previews both cleanup passes.",
+  )
   return parser.parse_args()
 
 
@@ -60,9 +66,12 @@ def main() -> int:
   args = parse_args()
   load_backend_env()
   dry_run = args.dry_run or not args.confirm
-  report = StorageCleanupService().run(dry_run=dry_run)
-  print(json.dumps(report.to_dict(), indent=2, sort_keys=True))
-  return 0
+  report = run_storage_cleanup(
+    dry_run=dry_run,
+    include_expired_archives=args.include_expired_archives,
+  )
+  print(json.dumps(report, indent=2, sort_keys=True))
+  return 1 if report["errors"] else 0
 
 
 if __name__ == "__main__":
