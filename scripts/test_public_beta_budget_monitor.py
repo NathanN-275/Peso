@@ -111,6 +111,34 @@ class MonitorTests(unittest.TestCase):
         rpc.assert_not_called()
         smtp_ssl.assert_not_called()
 
+    def test_combined_projection_stops_before_first_alert_and_never_auto_reopens(self):
+        rpc = FakeRpc()
+        entries = {"render": entry("5.00", "10.00"), "supabase": entry("5.00", "15.00"),
+                   "netlify": entry("4.99", "24.99")}
+
+        def measure():
+            return process(entries, rpc, lambda *_: self.fail("Actual spend is below $15"), now=NOW)
+
+        self.assertEqual(measure(), ("measured", ()))
+        self.assertEqual(rpc.calls, [])
+        entries["netlify"] = entry("4.99", "25.00")
+        self.assertEqual(measure(), ("paused_projected_budget", ()))
+        self.assertEqual(rpc.calls, [("disable_video_upload_admission", {})])
+        entries["netlify"] = entry("4.99", "24.99")
+        self.assertEqual(measure(), ("measured", ()))
+        self.assertEqual(rpc.calls, [("disable_video_upload_admission", {})])
+
+    def test_one_provider_past_24_hours_stops_intake_even_with_two_fresh_readings(self):
+        rpc = FakeRpc()
+        entries = {"render": entry(), "supabase": entry(),
+                   "netlify": entry(checked_at=NOW - timedelta(hours=24))}
+        self.assertEqual(process(entries, rpc, lambda *_: self.fail("email sent"), now=NOW),
+                         ("measured", ()))
+        self.assertEqual(rpc.calls, [])
+        self.assertEqual(process(entries, rpc, lambda *_: self.fail("email sent"),
+                                 now=NOW + timedelta(seconds=1)), ("paused_missing_cost_data", ()))
+        self.assertEqual(rpc.calls, [("disable_video_upload_admission", {})])
+
     def test_exact_budget_stop_and_multiple_alerts_are_deduplicated(self):
         rpc = FakeRpc()
         sent = []
