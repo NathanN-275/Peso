@@ -388,6 +388,35 @@ class SavedLiftExportServiceTest(unittest.TestCase):
     jobs.mark_failed.assert_not_called();jobs.mark_expired.assert_not_called()
     storage.delete_storage_path.assert_not_called();storage.create_signed_url.assert_not_called()
 
+  def test_expired_archive_stays_unavailable_and_retryable_after_delete_failure(self) -> None:
+    service, _, jobs, _, storage = self._service()
+    path = f"{USER_ID}/{JOB_ID}-{ATTEMPT_ID}.zip"
+    job = {
+      "id": JOB_ID, "user_id": USER_ID, "status": "completed", "archive_path": path,
+      "created_at": "2020-01-01T00:00:00+00:00", "expires_at": "2020-01-02T00:00:00+00:00",
+    }
+    jobs.require_owned.return_value = job
+    storage.delete_storage_path.side_effect = [RuntimeError("storage unavailable"), None]
+    with self.assertLogs("app.services.saved_lift_exports", level="WARNING"):
+      projection = service.job_projection(JOB_ID, USER_ID)
+    self.assertEqual(projection["status"], "expired")
+    self.assertIsNone(projection["download_url"])
+    self.assertNotIn(path, str(projection))
+    storage.create_signed_url.assert_not_called()
+    jobs.mark_expired.assert_not_called()
+
+    jobs.list_expired.return_value = [job]
+    storage.storage_object_size_bytes.return_value = 100
+    preview = service.cleanup_expired_archives(dry_run=True)
+    self.assertEqual((preview.candidates, preview.deleted), (1, 0))
+    storage.delete_storage_path.assert_called_once_with(path)
+    jobs.mark_expired.assert_not_called()
+
+    result = service.cleanup_expired_archives(dry_run=False)
+    self.assertEqual((result.deleted, result.errors), (1, ()))
+    self.assertEqual(storage.delete_storage_path.call_args_list, [call(path), call(path)])
+    jobs.mark_expired.assert_called_once_with(JOB_ID, USER_ID)
+
   def test_completed_archive_only_signs_provider_url_in_legacy_mode(self) -> None:
     service, _, jobs, _, storage = self._service()
     path = f"{USER_ID}/{JOB_ID}-{ATTEMPT_ID}.zip"
