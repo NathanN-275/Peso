@@ -322,7 +322,10 @@ class SavedLiftExportService:
       try:
         self.archive_storage.delete_storage_path(owned_path)
       except Exception:
-        logger.warning("Unable to remove expired Saved Lift archive path=%s", owned_path)
+        # The response still reports expiry. Keep the completed row and path
+        # so the scheduled cleanup can retry the failed storage operation.
+        logger.warning("Expired Saved Lift archive cleanup deferred job_id=%s", job["id"])
+        return
     self.jobs.mark_expired(str(job["id"]), user_id)
 
   @staticmethod
