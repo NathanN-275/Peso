@@ -629,6 +629,22 @@ python -m app.jobs.storage_cleanup
 
 Schedule the real cleanup command daily in production after the dry-run report looks correct.
 
+The commands above skip expired Saved Lifts ZIPs. To preview those alongside
+the standard cleanup, run the following command.
+
+```bash
+python -m app.jobs.storage_cleanup --dry-run --include-expired-archives
+```
+
+With explicit approval for deletion, omit `--dry-run` to process both sets.
+Use the full flag names. The combined report includes ZIP candidates in
+`storage_objects` and their estimated size in `bytes_reclaimable`.
+`expired_saved_lift_exports` counts ZIP candidates, `deleted_saved_lift_exports`
+counts ZIPs processed successfully, and `deleted_count` still counts videos.
+The combined command prints its report and exits with status 1 if either pass
+reports errors. A failed archive deletion remains eligible for retry.
+This command does not configure a schedule or settle provider backup retention.
+
 ## Typical local flow
 
 1. Start Supabase and make sure the `videos` table and storage bucket exist.
