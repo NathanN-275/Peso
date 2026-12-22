@@ -57,6 +57,7 @@ type UploadVideoForAnalysisArgs = {
   trackingSetup?: TrackingSetup | null;
   durationMs?: number | null;
   onStatusChange?: (message: string | null) => void;
+  signal?: AbortSignal;
   onQuotaWarning?: (message: string) => void;
 };
 
@@ -295,7 +296,8 @@ async function resolveFileSizeFromUri(uri: string) {
 }
 
 async function resolveAssetFileSize(asset: UploadableVideoAsset) {
-  // Prefer picker metadata on web, then fall back to the file itself.
+  // The browser File is authoritative when picker metadata is stale.
+  if (Platform.OS === 'web' && asset.file) return asset.file.size;
   if (Platform.OS === 'web' && typeof asset.fileSize === 'number' && !Number.isNaN(asset.fileSize)) {
     return asset.fileSize;
   }
@@ -562,8 +564,12 @@ export async function uploadVideoForAnalysis({
   trackingSetup,
   durationMs,
   onStatusChange,
+  signal,
 }: UploadVideoForAnalysisArgs): Promise<UploadVideoForAnalysisResult> {
-  // Upload the video and create the DB row that analysis consumes.
+  const checkCancellation = () => {
+    if (signal?.aborted) throw new Error('Video upload cancelled.');
+  };
+  checkCancellation();
   if (!supabase) {
     throw new Error(supabaseConfigError ?? 'Supabase is not configured.');
   }
@@ -581,7 +587,12 @@ export async function uploadVideoForAnalysis({
     throw new Error('You must be logged in to upload and analyze a video.');
   }
 
-  const getOwnerToken = () => getFreshBackendAccessToken(user.id);
+  const getOwnerToken = async () => {
+    checkCancellation();
+    const token = await getFreshBackendAccessToken(user.id);
+    checkCancellation();
+    return token;
+  };
   let capabilityToken: string | null = null;
   const sideSquatPreflightRequired = requiresQualityPreflight({ exercise, angle });
 
@@ -594,6 +605,7 @@ export async function uploadVideoForAnalysis({
         fetchCapabilities: fetchVideoCapabilities,
       });
     } catch (error) {
+      checkCancellation();
       if (isBackendAuthError(error)) throw error;
       logVideoUploadWarning('Unable to verify pin tracking support before upload.', {
         error: error instanceof Error ? error.message : String(error),
@@ -620,6 +632,7 @@ export async function uploadVideoForAnalysis({
         throw new Error('Side-view squat quality preflight is unavailable.');
       }
     } catch (error) {
+      checkCancellation();
       if (isBackendAuthError(error)) throw error;
       logVideoUploadWarning('Unable to verify quality preflight support before upload.', {
         error: error instanceof Error ? error.message : String(error),
@@ -630,13 +643,18 @@ export async function uploadVideoForAnalysis({
     }
   }
 
+  checkCancellation();
   validateInitialVideoMetadata(asset);
   const preparedVideo = await prepareVideoForUpload(asset, onStatusChange);
+  checkCancellation();
 
-  if (preparedVideo.finalSizeBytes > MAX_UPLOAD_BYTES) {
+  const uploadSource = await resolveUploadSource(preparedVideo.asset);
+  checkCancellation();
+  // URI-backed assets can resolve to a different size than the picker reported.
+  if (uploadSource.sizeBytes > MAX_UPLOAD_BYTES) {
     logVideoUploadWarning('Upload flow stopped because the prepared file is still too large.', {
       originalSizeBytes: preparedVideo.originalSizeBytes,
-      finalSizeBytes: preparedVideo.finalSizeBytes,
+      finalSizeBytes: uploadSource.sizeBytes,
       reason: 'prepared_file_still_too_large',
     });
 
@@ -645,7 +663,6 @@ export async function uploadVideoForAnalysis({
     );
   }
 
-  const uploadSource = await resolveUploadSource(preparedVideo.asset);
   logVideoUploadDebug('Uploading prepared video file.', {
     fileName: uploadSource.fileName,
     contentType: uploadSource.contentType,
@@ -679,7 +696,10 @@ export async function uploadVideoForAnalysis({
     // Signed storage URLs grant only one create-only transfer.
     // Do not log this URL or a fetch error object, which may contain its token.
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 180_000);
+    checkCancellation();
+    const abortTransfer = () => controller.abort();
+    signal?.addEventListener('abort', abortTransfer);
+    const timeout = setTimeout(abortTransfer, 180_000);
     let uploadResponse: Response;
     try {
       const uploadRequest = buildReservedUploadRequest(
@@ -704,10 +724,13 @@ export async function uploadVideoForAnalysis({
         redirect: 'error',
       }));
     } catch {
+      checkCancellation();
       throw new Error('Private video upload could not complete. Check your connection and try again.');
     } finally {
       clearTimeout(timeout);
+      signal?.removeEventListener('abort', abortTransfer);
     }
+    checkCancellation();
     if (!uploadResponse.ok) {
       throw new Error('Private video upload failed or expired. Please try again.');
     }
@@ -731,7 +754,8 @@ export async function uploadVideoForAnalysis({
     };
   } catch (error) {
     try {
-      await cancelUploadReservation(reservation.reservation_id, await getOwnerToken());
+      // Cleanup must still run after the screen cancels the transfer.
+      await cancelUploadReservation(reservation.reservation_id, await getFreshBackendAccessToken(user.id));
     } catch {
       // A completed reservation is idempotent; expired unverified uploads are
       // removed by the scheduled cleanup job if cancellation cannot complete.

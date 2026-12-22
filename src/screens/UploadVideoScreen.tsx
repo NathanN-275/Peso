@@ -406,6 +406,7 @@ export default function UploadVideoScreen({
       }
 
       const uploadResult = await uploadVideoForAnalysis({
+        signal: run.controller.signal,
         asset: selectedVideo,
         exercise: videoSetup.exercise,
         angle: videoSetup.angle,
