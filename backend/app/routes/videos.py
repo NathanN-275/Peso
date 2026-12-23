@@ -341,7 +341,10 @@ def _authorize_cleanup(cleanup_token: str | None) -> None:
       detail="CLEANUP_JOB_TOKEN must be configured before running cleanup outside development.",
     )
 
-  if not cleanup_token or not hmac.compare_digest(cleanup_token, settings.cleanup_job_token):
+  if not cleanup_token or not (
+    cleanup_token.isascii() and settings.cleanup_job_token.isascii()
+    and hmac.compare_digest(cleanup_token, settings.cleanup_job_token)
+  ):
     logger.warning("Rejected cleanup request with invalid cleanup token.")
     raise HTTPException(
       status_code=status.HTTP_401_UNAUTHORIZED,

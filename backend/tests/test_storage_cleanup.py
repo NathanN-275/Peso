@@ -415,6 +415,11 @@ class CleanupRouteAuthorizationTest(unittest.TestCase):
     app.include_router(videos_router)
     with patch("app.routes.videos.get_settings", return_value=settings(backend_env="production")):
       with TestClient(app) as client:
+        malformed = client.post(
+          "/videos/cleanup-expired?confirm=maybe",
+          headers={b"X-Cleanup-Token": b"bad\xc3\xa9"},
+        )
+        self.assertEqual(malformed.status_code, status.HTTP_401_UNAUTHORIZED)
         missing = client.post("/videos/cleanup-expired?confirm=maybe")
         wrong = client.post(
           "/videos/cleanup-expired?confirm=maybe",
