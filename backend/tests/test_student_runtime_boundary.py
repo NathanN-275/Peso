@@ -32,6 +32,7 @@ class StudentRuntimeBoundaryTest(unittest.TestCase):
       'BACKEND_CORS_ORIGINS': 'https://main--peso-webapp.netlify.app',
       'UPLOAD_RESERVATIONS_ENABLED': 'true',
       'UPLOAD_STORAGE_PROVIDER': 'supabase',
+      'BUDGET_SHUTDOWN_TOKEN': 'synthetic-budget-shutdown-token-1234',
     }, clear=True):
       get_settings.cache_clear()
       settings = get_settings()
@@ -49,11 +50,38 @@ class StudentRuntimeBoundaryTest(unittest.TestCase):
       'BACKEND_CORS_ORIGINS': 'https://app.example.com',
       'UPLOAD_RESERVATIONS_ENABLED': 'true',
       'UPLOAD_STORAGE_PROVIDER': 'supabase',
+      'BUDGET_SHUTDOWN_TOKEN': 'synthetic-budget-shutdown-token-1234',
     }, clear=True):
       get_settings.cache_clear()
       settings = get_settings()
     self.assertTrue(settings.upload_reservations_enabled)
     self.assertEqual(settings.upload_storage_provider, 'supabase')
+
+  def test_production_supabase_reservations_require_32_char_budget_shutdown_token(self):
+    base_environment = {
+      'BACKEND_ENV': 'production',
+      'PESO_DEPLOYMENT_ENVIRONMENT': 'production',
+      'SUPABASE_URL': 'https://jfgiydtrskpqxyorvvbc.supabase.co',
+      'SUPABASE_SERVICE_ROLE_KEY': 'test',
+      'CLEANUP_JOB_TOKEN': 'test',
+      'BACKEND_CORS_ORIGINS': 'https://app.example.com',
+      'UPLOAD_RESERVATIONS_ENABLED': 'true',
+      'UPLOAD_STORAGE_PROVIDER': 'supabase',
+    }
+    for label, overrides in (
+      ('missing', {}),
+      ('short', {'BUDGET_SHUTDOWN_TOKEN': 'a' * 31}),
+    ):
+      with self.subTest(token=label), patch.dict(os.environ, {**base_environment, **overrides}, clear=True):
+        get_settings.cache_clear()
+        with self.assertRaisesRegex(RuntimeError, 'BUDGET_SHUTDOWN_TOKEN'):
+          get_settings()
+
+    with patch.dict(os.environ, {**base_environment, 'BUDGET_SHUTDOWN_TOKEN': 'a' * 32}, clear=True):
+      get_settings.cache_clear()
+      settings = get_settings()
+    self.assertTrue(settings.upload_reservations_enabled)
+    self.assertEqual(len(settings.budget_shutdown_token), 32)
 
   def test_production_rejects_staging_and_unknown_deployment_environments(self):
     environment = {

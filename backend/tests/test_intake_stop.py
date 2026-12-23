@@ -55,6 +55,9 @@ class IntakeStopTest(TestCase):
     app = FastAPI()
     app.include_router(router)
     with TestClient(app) as client:
+      malformed = client.post('/internal/budget-admission/evaluate', json={},
+                              headers={b'X-Budget-Token': b'bad\xc3\xa9'})
+      self.assertEqual(malformed.status_code, 401)
       unauth_empty = client.post('/internal/budget-admission/evaluate', json={})
       wrong_empty = client.post('/internal/budget-admission/evaluate', json={},
                                 headers={'X-Budget-Token': 'wrong'})
