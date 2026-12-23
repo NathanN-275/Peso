@@ -150,6 +150,15 @@ month**:
 }
 ```
 
+Use quoted cent strings such as `"1.23"` for manual entry. Quoted values
+retain the existing maximum scale of two decimal places (so `"1.230"`
+is invalid). Unquoted JSON numbers are valued exactly: `1.230`, `1230e-3`
+and `1.23` mean the same thing. Nonzero fractions of a cent are not rounded,
+even if tiny; invalid inputs keep the budget guard closed. Monetary tokens
+are bounded to 128 characters and fewer than 25 integer digits so all three
+provider totals, including cents, can be summed exactly at normal Decimal
+precision. Duplicate JSON fields are rejected.
+
 The dates and amounts above illustrate the format; do not use them as live
 figures. `checked_at` is when the underlying billing information was checked,
 not merely when the secret was edited. `actual_usd` is incurred charges for the

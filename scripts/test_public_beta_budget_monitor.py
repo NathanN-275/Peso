@@ -55,6 +55,39 @@ class FakeRpc:
 
 
 class MonitorTests(unittest.TestCase):
+    def run_charge_tokens(self, actual_token, projected_token):
+        # Preserve literal JSON lexemes; Python float would discard the evidence under test.
+        row = entry().replace('"actual_usd": "0.00"', '"actual_usd": '+actual_token)
+        row = row.replace('"projected_usd": "0.00"', '"projected_usd": '+projected_token)
+        rpc = FakeRpc()
+        state, _ = process({"render":row, "supabase":entry(), "netlify":entry()},
+                           rpc, lambda *_: None, now=NOW)
+        return state, rpc.calls
+
+    def test_unquoted_exact_cent_padding_never_pauses_healthy_intake(self):
+        for token in ("1.230","0.000","1.23000000000000000000000000000000",
+                      "1230e-3","12.300e-1","100e-4","-0.000","0e-400","1","1.23"):
+            with self.subTest(token=token):
+                self.assertEqual(self.run_charge_tokens(token,token), ("measured", []))
+        near, calls = self.run_charge_tokens("0.000","49.9900")
+        self.assertEqual((near,calls), ("measured",[]))
+        at, calls = self.run_charge_tokens("0.000","50.000")
+        self.assertEqual((at,calls), ("paused_projected_budget",[("disable_video_upload_admission",{})]))
+
+    def test_nonzero_subcent_is_never_rounded_and_quoted_cents_keep_existing_scale_rule(self):
+        for token in ("1.2301", "1e-400", "49.999999999999999999999999999999999999",
+                      '"1.230"', '"0.000"', "-0.001", "true", "NaN","Infinity"):
+            with self.subTest(token=token):
+                self.assertEqual(self.run_charge_tokens("0",token),
+                                 ("paused_missing_cost_data",[("disable_video_upload_admission",{})]))
+
+    def test_outsized_monetary_tokens_fail_closed_without_formatting_giant_exponents(self):
+        for token in ("1e100000", '"1e100000"', "1e-99999999", "9"*180,
+                      '"'+("9"*180)+'"', "1e"+("9"*180)):
+            with self.subTest(token=token[:24]):
+                self.assertEqual(self.run_charge_tokens("0",token),
+                                 ("paused_missing_cost_data",[("disable_video_upload_admission",{})]))
+
     def test_delivery_check_sends_one_synthetic_message_without_reading_billing_or_calling_rpc(self):
         email = "operator@example.invalid"
         password = "fixture-email-password"
