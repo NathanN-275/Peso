@@ -19,7 +19,16 @@ deploy, enable public registration or change the holding site to make this pass.
 2. Get fresh signed-in readbacks of both staging service IDs, their individual
    retained deploy IDs and SHAs, suspension and auto-deploy off. Verify there
    is no independent Blueprint synchronization or build hook that can deploy
-   behind this control. Capture the dedicated Netlify site and *original*
+   behind this control. Before resume, obtain a fresh staging-only aggregate
+   readback of all active analysis jobs: `queued`, `processing`, and
+   `retry_wait` must each be zero, including retries not yet due. The
+   worker recovers expired leases immediately and polls independently of the
+   API's intake flag. Verify all analysis producers sharing this staging DB
+   are fenced for the entire compute-only window, including any Student or
+   direct producer. Closing the tested API alone is insufficient. A snapshot
+   of zero and a flag in a Blueprint are not proof of a sustained fence.
+   Do not cancel old jobs or change other services to make this check pass.
+   Capture the dedicated Netlify site and *original*
    holding deploy. Verify it is still selectable, private and compatible:
    Nathan can see it, anonymous viewers cannot see content on custom, default
    or immutable deploy hostnames, and no automatic web publish can change it.
@@ -69,7 +78,12 @@ summary and uses the system UTC clock. It never fetches a resource.
 - **Readback**: `phase`, `observed_utc`, independently selected `target_sha`
   and `window`, `web` (site ID, origin, deploy ID), `api_origin`, both
   `services` (ID, project URL and credential-project reference, auto-deploy
-  boolean, state, source, deployment ID), `proofs`, `budget`, `runtime`.
+  boolean, state, source, deployment ID), `queue`, `proofs`, `budget`,
+  `runtime`. Every held/running/restored readback includes fresh integer
+  counts for the three active states and literal `all_producers_fenced: true`
+  backed by independent evidence up to that observation. Terminal job history
+  need not be empty. This compute-only contract does **not** cover a window
+  that admits a test clip; never report fake zeroes for real fixture work.
   The proof fields must be literal booleans backed by the checks above.
   Use the **old retained** deploy IDs in the held state. Do not invent future
   deploy IDs. Window forecasts use integer USD cents; all-in uses the *full

@@ -17,7 +17,8 @@ def fixture():
     receipt = dict(phase="held", target_sha=plan["source_sha"], window=deepcopy(window),
                    observed_utc="2032-04-01T12:03:00Z", api_origin=binding["api_url"],
                    web=dict(site_id=binding["site_id"], origin=binding["site_origin"], deploy_id=HOLDING),
-                   services={}, proofs=dict.fromkeys(PROOFS, True), runtime=None)
+                   services={}, queue=dict(queued=0, processing=0, retry_wait=0, all_producers_fenced=True),
+                   proofs=dict.fromkeys(PROOFS, True), runtime=None)
     for role, token in (("api", "a"), ("worker", "b")):
         baseline = dict(source_sha="c"*40, deploy_id="dep-"+token*20)
         plan["rollback"][role] = baseline
@@ -69,6 +70,20 @@ class StagingActivationTests(unittest.TestCase):
     def test_valid_running_and_restored_sequences(self):
         self.assertEqual(self.verify(running(self.held), held=self.held)["receipt_phase"], "running")
         self.assertEqual(self.verify(dict(self.held, phase="restored"), held=self.held)["receipt_phase"], "restored")
+
+    def test_compute_window_requires_fenced_empty_queue_in_every_phase(self):
+        for phase, receipt in (("held", self.held), ("running", running(self.held)),
+                               ("restored", dict(self.held, phase="restored"))):
+            prior = {} if phase == "held" else {"held": self.held}
+            missing = deepcopy(receipt)
+            missing.pop("queue", None)
+            with self.subTest(phase=phase, case="missing"), self.assertRaises(ValueError):
+                self.verify(missing, **prior)
+            for path, value in (("queued", 1), ("processing", 1), ("retry_wait", 1),
+                                ("queued", False), ("processing", 0.0), ("retry_wait", -1),
+                                ("all_producers_fenced", False), ("all_producers_fenced", 1)):
+                with self.subTest(phase=phase, field=path, value=value):
+                    self.blocked_changes(receipt, [("queue." + path, value)], **prior)
 
     def test_binding_and_credential_substitution(self):
         old = read(CONFIG / "combined-web-release-binding.json")
