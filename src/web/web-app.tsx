@@ -8,7 +8,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   useWindowDimensions,
@@ -251,7 +250,7 @@ function ActionButton({
 }
 
 function Wordmark({ compact = false }: { compact?: boolean }) {
-  if (compact) return <View style={styles.wordmarkPlaceholder} accessibilityLabel="Peso logo placeholder" />;
+  if (compact) return <View style={styles.wordmarkPlaceholder} accessibilityLabel="Peso" />;
   return (
     <View style={[styles.wordmark, compact && styles.wordmarkCompact]} accessibilityLabel="Peso">
       <Image
@@ -311,7 +310,7 @@ function AuthLayout({
           <View style={styles.authAsideCopy}>
             <Text selectable style={styles.authAsideTitle}>A clearer view of your next set.</Text>
             <Text selectable style={styles.authAsideBody}>
-              Record or upload one squat set and explore Peso’s visual feedback prototype.
+              Record or upload one squat set and explore Peso’s side-view squat feedback beta.
             </Text>
           </View>
           <Text selectable style={styles.authAsideFine}>Free US beta · Squats only</Text>
@@ -1164,7 +1163,13 @@ function AnalyzedVideoPlayer({
   const resumeTime = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(18.933);
+  const [duration, setDuration] = useState(0);
+  const canSeek = duration > 0;
+  const updateDuration = (video: HTMLVideoElement) => {
+    const length = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    setDuration(length);
+    return length;
+  };
 
   useEffect(() => {
     const video = videoRef.current;
@@ -1192,7 +1197,7 @@ function AnalyzedVideoPlayer({
 
   const seek = (nextTime: number) => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !canSeek || video.readyState < 1) return;
     video.currentTime = nextTime;
     setCurrentTime(nextTime);
   };
@@ -1215,9 +1220,12 @@ function AnalyzedVideoPlayer({
         playsInline
         preload="metadata"
         aria-label={label}
+        onLoadStart={() => setDuration(0)}
+        onEmptied={() => setDuration(0)}
+        onDurationChange={(event) => updateDuration(event.currentTarget)}
         onLoadedMetadata={(event) => {
-          setDuration(event.currentTarget.duration);
-          event.currentTarget.currentTime = Math.min(resumeTime.current, event.currentTarget.duration || 0);
+          const length = updateDuration(event.currentTarget);
+          if (length) event.currentTarget.currentTime = Math.min(resumeTime.current, length);
         }}
         onTimeUpdate={(event) => {
           if (event.currentTarget.currentSrc && event.currentTarget.readyState >= 1) {
@@ -1245,7 +1253,9 @@ function AnalyzedVideoPlayer({
           accessibilityRole="button"
           accessibilityLabel="Seek back 5 seconds"
           onPress={() => seekBy(-5)}
-          style={styles.seekButton}
+          disabled={!canSeek}
+          accessibilityState={{ disabled: !canSeek }}
+          style={[styles.seekButton, !canSeek && styles.seekDisabled]}
         >
           <Text style={styles.seekButtonText}>−5</Text>
         </Pressable>
@@ -1253,9 +1263,10 @@ function AnalyzedVideoPlayer({
           className="peso-video-range"
           type="range"
           min="0"
-          max={duration || 18.933}
+          disabled={!canSeek}
+          max={duration}
           step="0.01"
-          value={Math.min(currentTime, duration || 18.933)}
+          value={Math.min(currentTime, duration)}
           aria-label={`Seek analyzed video, ${formatTime(currentTime)} of ${formatTime(duration)}`}
           onClick={(event) => {
             const bounds = event.currentTarget.getBoundingClientRect();
@@ -1271,7 +1282,9 @@ function AnalyzedVideoPlayer({
           accessibilityRole="button"
           accessibilityLabel="Seek forward 5 seconds"
           onPress={() => seekBy(5)}
-          style={styles.seekButton}
+          disabled={!canSeek}
+          accessibilityState={{ disabled: !canSeek }}
+          style={[styles.seekButton, !canSeek && styles.seekDisabled]}
         >
           <Text style={styles.seekButtonText}>+5</Text>
         </Pressable>
@@ -1737,20 +1750,9 @@ function ProfileScreen() {
   );
 }
 
-function SettingRow({ title, description, value, onChange }: { title: string; description: string; value: boolean; onChange: (value: boolean) => void }) {
-  return (
-    <View style={styles.settingRow}>
-      <View style={styles.settingCopy}><Text selectable style={styles.settingTitle}>{title}</Text><Text selectable style={styles.settingDescription}>{description}</Text></View>
-      <Switch accessibilityLabel={title} value={value} onValueChange={onChange} trackColor={{ false: '#303848', true: colors.brand }} thumbColor="#FFFFFF" />
-    </View>
-  );
-}
-
 function SettingsScreen() {
   const navigate = useNavigate();
   const { signOut } = useAuth();
-  const [analytics, setAnalytics] = useState(false);
-  const [updates, setUpdates] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const handleSignOut = async () => {
@@ -1768,15 +1770,18 @@ function SettingsScreen() {
     <PageScroll>
       <View style={styles.settingsPage}>
         <Text accessibilityRole="header" selectable style={styles.pageHeading}>Settings</Text>
-        <Text selectable style={styles.pageSubheading}>Control optional product data and account preferences.</Text>
+        <Text selectable style={styles.pageSubheading}>Legal links, support, and session controls for your Peso beta account.</Text>
         {logoutError && <Text accessibilityRole="alert" style={styles.formError}>{logoutError}</Text>}
-        <View style={styles.settingsCard}>
-          <SettingRow title="Product analytics" description="Opt in to the limited event list. Session replay stays off." value={analytics} onChange={setAnalytics} />
-          <SettingRow title="Beta updates" description="Receive important testing and availability updates." value={updates} onChange={setUpdates} />
-        </View>
         <View style={styles.settingsCard}>
           <WebPressable accessibilityRole="link" href="/privacy" style={styles.settingsLink}><Text style={styles.settingTitle}>Privacy Policy</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
           <WebPressable accessibilityRole="link" href="/terms" style={styles.settingsLink}><Text style={styles.settingTitle}>Terms of Use</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
+          <WebPressable accessibilityRole="link" href="mailto:support@usepeso.com" style={styles.settingsLink}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.settingTitle}>Support & account requests</Text>
+              <Text style={styles.settingDescription}>Email support@usepeso.com for help or account questions.</Text>
+            </View>
+            <Text style={styles.liftArrow}>›</Text>
+          </WebPressable>
           <Pressable accessibilityRole="button" disabled={signingOut} accessibilityState={{ disabled: signingOut, busy: signingOut }} onPress={() => void handleSignOut()} style={styles.settingsLink}><Text style={[styles.settingTitle, { color: colors.red }]}>{signingOut ? 'Signing out…' : 'Sign out'}</Text><Text style={styles.liftArrow}>›</Text></Pressable>
         </View>
       </View>
@@ -2025,6 +2030,7 @@ const styles = StyleSheet.create({
   reviewControls: { minHeight: 49, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: '#090D13' },
   playButton: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand },
   playButtonText: { color: '#FFFFFF', fontSize: 9 },
+  seekDisabled: { opacity: 0.45 },
   seekButton: { minWidth: 26, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#151C28' },
   seekButtonText: { color: colors.blueText, fontFamily: fonts.bold, fontSize: 8 },
   timecode: { color: colors.textMuted, fontFamily: fonts.medium, fontSize: 8, fontVariant: ['tabular-nums'] },
@@ -2081,7 +2087,6 @@ const styles = StyleSheet.create({
   profileName: { color: colors.textPrimary, fontFamily: fonts.semibold, fontSize: 16 },
   profileEmail: { marginTop: 5, color: colors.textMuted, fontFamily: fonts.regular, fontSize: 11 },
   settingsCard: { padding: 18, borderWidth: 1, borderColor: colors.line, borderRadius: 15, backgroundColor: colors.surface, gap: 15 },
-  settingRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 16 },
   settingCopy: { flex: 1 },
   settingTitle: { color: colors.textPrimary, fontFamily: fonts.semibold, fontSize: 12 },
   settingDescription: { marginTop: 4, color: colors.textMuted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 16 },
