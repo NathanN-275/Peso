@@ -18,7 +18,10 @@ logger = logging.getLogger(__name__)
 
 def _authorize_budget_token(token: str | None) -> None:
   expected = get_settings().budget_shutdown_token
-  if not expected or not token or not hmac.compare_digest(expected, token):
+  if not expected or not token or not (
+    expected.isascii() and token.isascii()
+    and hmac.compare_digest(expected, token)
+  ):
     logger.warning("Budget webhook rejected event=budget_webhook_auth_failure")
     raise HTTPException(status_code=401, detail="Invalid budget webhook authorization.")
 

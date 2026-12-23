@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -340,12 +341,21 @@ def _authorize_cleanup(cleanup_token: str | None) -> None:
       detail="CLEANUP_JOB_TOKEN must be configured before running cleanup outside development.",
     )
 
-  if cleanup_token != settings.cleanup_job_token:
+  if not cleanup_token or not (
+    cleanup_token.isascii() and settings.cleanup_job_token.isascii()
+    and hmac.compare_digest(cleanup_token, settings.cleanup_job_token)
+  ):
     logger.warning("Rejected cleanup request with invalid cleanup token.")
     raise HTTPException(
       status_code=status.HTTP_401_UNAUTHORIZED,
       detail="Invalid cleanup token.",
     )
+
+
+def _require_cleanup_token(
+  cleanup_token: Annotated[str | None, Header(alias="X-Cleanup-Token")] = None,
+) -> None:
+  _authorize_cleanup(cleanup_token)
 
 
 def _video_is_saved(video: dict) -> bool:
@@ -1614,7 +1624,11 @@ def mark_upload_failed(
   return UploadFailedResponse(video_id=video_id, status=failed_video["status"])
 
 
-@router.post("/videos/cleanup-expired", response_model=CleanupExpiredVideosResponse)
+@router.post(
+  "/videos/cleanup-expired",
+  response_model=CleanupExpiredVideosResponse,
+  dependencies=[Depends(_require_cleanup_token)],
+)
 def cleanup_expired_videos(
   confirm: bool = False,
   dry_run: bool | None = None,

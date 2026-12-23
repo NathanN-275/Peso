@@ -480,8 +480,6 @@ def get_settings() -> Settings:
       raise RuntimeError(
         "AZURE_BLOB_ACCOUNT_URL must be configured when upload reservations are enabled in production."
       )
-    if upload_reservations_enabled and upload_storage_provider == "azure" and len(budget_shutdown_token) < 32:
-      raise RuntimeError("BUDGET_SHUTDOWN_TOKEN must contain at least 32 characters when production uploads are enabled.")
     if (
       upload_reservations_enabled
       and upload_storage_provider == "supabase"
@@ -490,6 +488,8 @@ def get_settings() -> Settings:
       raise RuntimeError(
         "Supabase upload reservations require PESO_DEPLOYMENT_ENVIRONMENT to be student or production."
       )
+    if upload_reservations_enabled and len(budget_shutdown_token) < 32:
+      raise RuntimeError("BUDGET_SHUTDOWN_TOKEN must contain at least 32 characters when production uploads are enabled.")
 
   if cleanup_job_token is None and not (
     backend_env in {"development", "dev", "local", "test"} and allow_unauthenticated_dev_cleanup
