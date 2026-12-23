@@ -410,8 +410,10 @@ class ReplacementStateTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, data, *, apply=False, environment=None, failure=None, local=False, replace_failure=None, evidence_failure=None, manifest_path=None):
+    def run_main(self, data, *, apply=False, environment=None, failure=None, local=False, replace_failure=None, evidence_failure=None, manifest_path=None, expected_sha256=None):
         argv = ["refresh_us_ip_dataset.py", "--release", RELEASE]
+        if expected_sha256 is not None:
+            argv.extend(("--expected-sha256", expected_sha256))
         if environment is not None:
             argv.extend(("--environment", environment))
         self.evidence_dir = tempfile.TemporaryDirectory(prefix="peso-geo-evidence-")
@@ -516,9 +518,39 @@ class MainTests(unittest.TestCase):
         connection.assert_called_once_with(environment="production")
         replace.assert_not_called()
 
+    def test_staging_rejects_republished_archive_before_evidence_or_database_access(self):
+        reviewed = compressed(mtime=0)
+        republished = compressed(mtime=1)  # Same rows, different compressed archive.
+        status, stdout, stderr, connection, replace = self.run_main(
+            republished, apply=True, environment="staging",
+            expected_sha256=hashlib.sha256(reviewed).hexdigest())
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("source_pin", stderr)
+        self.assertEqual(self.evidence_calls, [])
+        connection.assert_not_called()
+        replace.assert_not_called()
+
+    def test_staging_apply_requires_explicit_release_and_reviewed_pin_before_download(self):
+        base = ["refresh_us_ip_dataset.py", "--environment", "staging", "--apply", "--manifest", "fixture.json"]
+        for extra in (["--release", RELEASE],
+                      ["--expected-sha256", "a"*64],
+                      ["--release", RELEASE, "--expected-sha256", "not-a-digest"]):
+            with self.subTest(extra=extra), contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(sys, "argv", base + extra))
+                fetch = stack.enter_context(mock.patch.object(refresh, "download"))
+                db = stack.enter_context(mock.patch.object(refresh, "connect_database"))
+                stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                with self.assertRaises(SystemExit) as error:
+                    refresh.main()
+                self.assertEqual(error.exception.code, 2)
+                fetch.assert_not_called()
+                db.assert_not_called()
+
     def test_staging_environment_passes_target_and_records_project_ref(self):
         status, stdout, stderr, connection, replace = self.run_main(
-            compressed(), apply=True, environment="staging")
+            compressed(), apply=True, environment="staging",
+            expected_sha256=hashlib.sha256(compressed()).hexdigest())
         self.assertEqual(status, 1)
         self.assertEqual(stderr, "")
         connection.assert_called_once_with(environment="staging")

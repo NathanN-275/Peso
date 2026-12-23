@@ -78,7 +78,7 @@ def check(plan, receipt, *, now, held=None):
             and all(b[k] == r[k] and b[k] not in (old["api_service_id"], old["worker_service_id"])
                     for k in ("api_service_id", "worker_service_id")), "Conflicting staging bindings.")
     fields(plan, "source_sha window rollback")
-    fields(receipt, "phase observed_utc target_sha window web api_origin services proofs budget runtime")
+    fields(receipt, "phase observed_utc target_sha window web api_origin services queue proofs budget runtime")
     sha = plan["source_sha"]
     require(matches(sha, "[a-f0-9]{40}") and sha == receipt["target_sha"], "Target SHA mismatch.")
     for w in (plan["window"], receipt["window"]):
@@ -148,6 +148,14 @@ def check(plan, receipt, *, now, held=None):
         require(all(services[a]["deploy_id"] != baseline[c]["deploy_id"]
                     for a, c in (("api", "worker"), ("worker", "api"))),
                 "A retained deployment cannot change service.")
+    # Closing the HTTP intake does not stop the worker claiming or recovering
+    # previously accepted jobs, nor does it fence another producer on this DB.
+    queue = receipt["queue"]
+    fields(queue, "queued processing retry_wait all_producers_fenced")
+    require(queue["all_producers_fenced"] is True
+            and all(type(queue[k]) is int and queue[k] == 0
+                    for k in ("queued", "processing", "retry_wait")),
+            "Compute-only window requires an empty active queue and fenced producers.")
     proofs = receipt["proofs"]
     fields(proofs, " ".join(PROOFS))
     require(all(proofs[k] is True for k in PROOFS), "Missing independent scope, protection, rollback or budget evidence.")

@@ -285,7 +285,13 @@ def main() -> int:
     parser.add_argument("--input", type=Path, help="Validate a previously downloaded gzip; still checked for expiry.")
     parser.add_argument("--apply", action="store_true", help="Replace ranges in the selected environment's database.")
     parser.add_argument("--manifest", type=Path, help="Create a new sanitized input manifest and separate result before applying.")
+    parser.add_argument("--expected-sha256", help="Reviewed compressed archive SHA-256; required for staging apply.")
     args = parser.parse_args()
+    staging_apply = args.apply and args.environment == "staging"
+    if staging_apply and (not args.release or not re.fullmatch(r"[0-9a-f]{64}", args.expected_sha256 or "")):
+        parser.error("Staging apply requires an explicit --release and reviewed lowercase --expected-sha256.")
+    if not staging_apply and args.expected_sha256 is not None:
+        parser.error("--expected-sha256 is for --environment staging --apply only.")
     project = PROJECT_BY_ENVIRONMENT[args.environment]
     if args.input and (args.apply or not args.release):
         parser.error("Local input requires --release and is validation-only; --apply must download the official source.")
@@ -305,6 +311,10 @@ def main() -> int:
             compressed = download(args.release)
         phase = "validation"
         dataset = parse_dataset(compressed, args.release, now=datetime.now(timezone.utc))
+        if staging_apply and dataset.sha256 != args.expected_sha256:
+            print("US-IP refresh stopped at source_pin: archive differs from the reviewed SHA-256. "
+                  "No database connection attempted; review the changed source before applying.", file=sys.stderr)
+            return 1
         if args.manifest:
             phase = "evidence"
             result_path = args.manifest.with_name(args.manifest.name + ".result.json")

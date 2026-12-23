@@ -239,6 +239,73 @@ class VerifyStudentIsolationTests(unittest.TestCase):
                 self.assertTrue(item["reservations_removed"])
                 self.assertTrue(item["rows_removed"])
 
+    def test_report_failure_still_removes_held_session_file(self):
+        server = _FakeSupabaseServer()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keys_path, _, _ = self._write_keys(root)
+            # A directory is not a writable receipt file.
+            report_path = root / "report.json"
+            report_path.mkdir()
+            hold_path = root / "hold.json"
+            with (
+                patch.object(sys, "argv", [
+                    "verify_student_isolation.py", "--keys-file", str(keys_path),
+                    "--report", str(report_path), "--hold-file", str(hold_path),
+                ]),
+                patch.object(verify_student_isolation.urllib.request, "urlopen", side_effect=server.urlopen),
+                patch("builtins.input", return_value=""),
+                redirect_stdout(StringIO()),
+            ):
+                with self.assertRaises(IsADirectoryError):
+                    verify_student_isolation.main()
+            self.assertFalse(hold_path.exists())
+            self.assertEqual(server.deleted_users, ["user-0", "user-1"])
+
+    def test_partial_hold_write_is_removed_and_failure_is_reported(self):
+        server = _FakeSupabaseServer()
+
+        def interrupted_write(payload, stream):
+            stream.write("{")
+            raise OSError("fixture session write failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keys_path, _, _ = self._write_keys(root)
+            hold_path, report_path = root / "hold.json", root / "report.json"
+            with (
+                patch.object(sys, "argv", [
+                    "verify_student_isolation.py", "--keys-file", str(keys_path),
+                    "--report", str(report_path), "--hold-file", str(hold_path),
+                ]),
+                patch.object(verify_student_isolation.urllib.request, "urlopen", side_effect=server.urlopen),
+                patch.object(verify_student_isolation.json, "dump", side_effect=interrupted_write),
+            ):
+                with self.assertRaisesRegex(OSError, "fixture session write failed"):
+                    verify_student_isolation.main()
+            self.assertFalse(hold_path.exists())
+            self.assertEqual(server.deleted_users, ["user-0", "user-1"])
+            self.assertEqual(len(json.loads(report_path.read_text())["cleanup"]), 2)
+
+    def test_existing_hold_file_is_not_owned_or_removed(self):
+        server = _FakeSupabaseServer()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keys_path, _, _ = self._write_keys(root)
+            hold_path, report_path = root / "hold.json", root / "report.json"
+            hold_path.write_text("existing fixture")
+            with (
+                patch.object(sys, "argv", [
+                    "verify_student_isolation.py", "--keys-file", str(keys_path),
+                    "--report", str(report_path), "--hold-file", str(hold_path),
+                ]),
+                patch.object(verify_student_isolation.urllib.request, "urlopen", side_effect=server.urlopen),
+            ):
+                with self.assertRaises(FileExistsError):
+                    verify_student_isolation.main()
+            self.assertEqual(hold_path.read_text(), "existing fixture")
+            self.assertEqual(len(json.loads(report_path.read_text())["cleanup"]), 2)
+
     def test_cleanup_failure_for_first_user_still_cleans_second_writes_sanitized_report_and_raises(self):
         server = _FakeSupabaseServer(fail_cleanup_for="user-0")
         with tempfile.TemporaryDirectory() as tmp:
