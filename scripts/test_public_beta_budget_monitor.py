@@ -12,6 +12,7 @@ from uuid import UUID
 from run_public_beta_budget_monitor import (
     ORIGIN_BY_ENVIRONMENT,
     SupabaseBudgetRpc,
+    gmail_sender,
     main,
     parse_provider,
     process,
@@ -194,7 +195,8 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 rpc = FakeRpc()
                 settings = {
-                    "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "fixture-service-key",
+                    "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "production-fixture",
+                    "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "staging-fixture",
                     "PESO_BUDGET_EMAIL_ADDRESS": "operator@example.invalid",
                     "PESO_BUDGET_GMAIL_APP_PASSWORD": "fixture-password",
                     "PESO_RENDER_BILLING_JSON": entry("1.00", "2.00"),
@@ -210,8 +212,32 @@ class MonitorTests(unittest.TestCase):
                     mock_dt.now.return_value = NOW
                     mock_dt.fromisoformat.side_effect = datetime.fromisoformat
                     self.assertEqual(main(argv), 0)
-                rpc_cls.assert_called_once_with("fixture-service-key", environment=expected_env)
+                rpc_cls.assert_called_once_with(f"{expected_env}-fixture", environment=expected_env)
                 self.assertEqual(rpc.calls, [])
+
+    def test_live_targets_never_fall_back_to_the_other_service_key(self):
+        for target, other_key in (
+            ("staging", "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY"),
+            ("production", "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY"),
+        ):
+            with (
+                self.subTest(target=target),
+                patch.dict(os.environ, {other_key: "other-project-fixture"}, clear=True),
+                patch("run_public_beta_budget_monitor.build_opener") as opener,
+                patch("run_public_beta_budget_monitor._send_gmail_message") as send,
+                redirect_stderr(StringIO()),
+            ):
+                self.assertEqual(main(["--environment", target]), 1)
+                opener.assert_not_called()
+                send.assert_not_called()
+
+    def test_only_staging_alerts_have_staging_subject_prefix(self):
+        from types import SimpleNamespace
+        decision = SimpleNamespace(actual_usd=15, projected_usd=20)
+        for target, prefix in (("staging", "[STAGING] "), ("production", "")):
+            with self.subTest(target=target), patch("run_public_beta_budget_monitor._send_gmail_message") as send:
+                gmail_sender("operator@example.invalid", "fixture", environment=target)(15, "2026-09", decision)
+                self.assertEqual(send.call_args.args[2], f"{prefix}Peso budget: $15 actual spending reached in 2026-09")
 
     def test_dry_run_accepts_optional_environment_without_network_calls(self):
         settings = {

@@ -31,7 +31,10 @@ ORIGIN_BY_ENVIRONMENT = {
     "production": "https://jfgiydtrskpqxyorvvbc.supabase.co",
     "staging": "https://iseqgaewjpjcxrndibep.supabase.co",
 }
-SUPABASE_ORIGIN = ORIGIN_BY_ENVIRONMENT["production"]
+SERVICE_KEY_BY_ENVIRONMENT = {
+    "production": "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+    "staging": "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+}
 USAGE = (
     "Usage: python scripts/run_public_beta_budget_monitor.py "
     "[--environment {production,staging}] [--dry-run] | --check-email-delivery"
@@ -79,8 +82,8 @@ class SupabaseBudgetRpc:
     def __init__(self, service_key: str, *, environment: str = "production"):
         if not isinstance(environment, str) or environment not in ORIGIN_BY_ENVIRONMENT:
             raise ValueError("Unsupported target environment.")
-        if not service_key:
-            raise ValueError("The PesoDatabase service credential is missing.")
+        if not service_key or not service_key.strip():
+            raise ValueError("The selected budget service credential is missing.")
         self.environment = environment
         self.origin = ORIGIN_BY_ENVIRONMENT[environment]
         self.service_key = service_key
@@ -102,7 +105,7 @@ class SupabaseBudgetRpc:
                 body = response.read(2048)
                 return json.loads(body) if body else None
         except (HTTPError, URLError, TimeoutError) as error:
-            raise RuntimeError(f"PesoDatabase RPC {name} did not succeed.") from error
+            raise RuntimeError(f"Budget RPC {name} did not succeed.") from error
 
 
 def _send_gmail_message(address: str, app_password: str, subject: str, body: str) -> None:
@@ -119,12 +122,14 @@ def _send_gmail_message(address: str, app_password: str, subject: str, body: str
         smtp.send_message(message)
 
 
-def gmail_sender(address: str, app_password: str) -> Callable[[int, str, object], None]:
+def gmail_sender(address: str, app_password: str, *, environment: str = "production") -> Callable[[int, str, object], None]:
+    prefix = "[STAGING] " if environment == "staging" else ""
+
     def send(threshold: int, month: str, decision: object) -> None:
         _send_gmail_message(
             address,
             app_password,
-            f"Peso budget: ${threshold} actual spending reached in {month}",
+            f"{prefix}Peso budget: ${threshold} actual spending reached in {month}",
             f"Combined actual spending: ${decision.actual_usd:.2f}\n"
             f"Projected calendar-month spending: ${decision.projected_usd:.2f}\n"
             "New uploads stop automatically when projected spending reaches $50.\n",
@@ -294,7 +299,7 @@ def main(argv: Sequence[str] = ()) -> int:
 
     try:
         rpc = SupabaseBudgetRpc(
-            os.getenv("PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY", ""),
+            os.getenv(SERVICE_KEY_BY_ENVIRONMENT[environment], ""),
             environment=environment,
         )
         if not address or "@" not in address or not password:
@@ -303,7 +308,7 @@ def main(argv: Sequence[str] = ()) -> int:
         entries = {provider: os.getenv(name, "") for provider, name in SECRET_NAMES.items()}
         result, delivered = process(
             entries, rpc,
-            gmail_sender(address, password),
+            gmail_sender(address, password, environment=environment),
         )
     except Exception:
         print("Budget monitor failed; verify intake state and private workflow configuration.", file=sys.stderr)
