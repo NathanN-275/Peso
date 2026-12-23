@@ -15,7 +15,8 @@ sys.path.insert(0, str(BACKEND))
 
 def parse_args() -> argparse.Namespace:
   parser = argparse.ArgumentParser(
-    description="Backfill one JPEG thumbnail for saved videos missing a current thumbnail path."
+    description="Backfill one JPEG thumbnail for saved videos missing a current thumbnail path.",
+    allow_abbrev=False,
   )
   parser.add_argument(
     "--confirm",

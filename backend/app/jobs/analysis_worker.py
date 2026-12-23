@@ -611,7 +611,10 @@ class AnalysisWorker:
 
 
 def main() -> None:
-  parser = argparse.ArgumentParser(description="Run the durable Peso video analysis worker.")
+  parser = argparse.ArgumentParser(
+    description="Run the durable Peso video analysis worker.",
+    allow_abbrev=False,
+  )
   parser.add_argument("--once", action="store_true", help="Claim at most one available job and exit.")
   args = parser.parse_args()
   from ..services.security_logging import configure_security_logging

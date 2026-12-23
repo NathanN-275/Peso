@@ -6,6 +6,7 @@ view. Never print its contents, provider credentials, or API response bodies.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -24,7 +25,17 @@ from uuid import uuid4
 from public_beta_budget_policy import ChargeSample, evaluate
 
 
-SUPABASE_ORIGIN = "https://jfgiydtrskpqxyorvvbc.supabase.co"
+# Matches backend/app/services/config.py SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
+# ("student" -> peso-staging, "production" -> PesoDatabase).
+ORIGIN_BY_ENVIRONMENT = {
+    "production": "https://jfgiydtrskpqxyorvvbc.supabase.co",
+    "staging": "https://iseqgaewjpjcxrndibep.supabase.co",
+}
+SUPABASE_ORIGIN = ORIGIN_BY_ENVIRONMENT["production"]
+USAGE = (
+    "Usage: python scripts/run_public_beta_budget_monitor.py "
+    "[--environment {production,staging}] [--dry-run] | --check-email-delivery"
+)
 SECRET_NAMES = {
     "render": "PESO_RENDER_BILLING_JSON",
     "supabase": "PESO_SUPABASE_BILLING_JSON",
@@ -65,15 +76,19 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class SupabaseBudgetRpc:
-    def __init__(self, service_key: str):
+    def __init__(self, service_key: str, *, environment: str = "production"):
+        if not isinstance(environment, str) or environment not in ORIGIN_BY_ENVIRONMENT:
+            raise ValueError("Unsupported target environment.")
         if not service_key:
             raise ValueError("The PesoDatabase service credential is missing.")
+        self.environment = environment
+        self.origin = ORIGIN_BY_ENVIRONMENT[environment]
         self.service_key = service_key
         self.opener = build_opener(NoRedirect())
 
     def __call__(self, name: str, values: dict[str, object]) -> object:
         request = Request(
-            f"{SUPABASE_ORIGIN}/rest/v1/rpc/{name}",
+            f"{self.origin}/rest/v1/rpc/{name}",
             data=json.dumps(values).encode("utf-8"),
             headers={
                 "apikey": self.service_key,
@@ -218,24 +233,70 @@ def process(
     return ("paused_projected_budget" if decision.stop_new_uploads else "measured"), tuple(delivered)
 
 
+class _StrictArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise ValueError(message)
+
+
+def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
+    args = list(argv)
+    if "--" in args:
+        raise ValueError(USAGE)
+    seen_flags: set[str] = set()
+    for token in args:
+        if token in ("--dry-run", "--check-email-delivery"):
+            flag = token
+        elif token == "--environment" or token.startswith("--environment="):
+            flag = "--environment"
+        else:
+            continue
+        if flag in seen_flags:
+            raise ValueError(USAGE)
+        seen_flags.add(flag)
+
+    parser = _StrictArgumentParser(
+        prog="scripts/run_public_beta_budget_monitor.py",
+        allow_abbrev=False,
+        add_help=False,
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-email-delivery", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--environment",
+        choices=tuple(ORIGIN_BY_ENVIRONMENT),
+        default=None,
+    )
+    parsed = parser.parse_args(args)
+    if parsed.check_email_delivery:
+        if parsed.environment is not None:
+            raise ValueError(USAGE)
+        return ("check-email-delivery", "production")
+    environment = parsed.environment or "production"
+    if parsed.dry_run:
+        return ("dry-run", environment)
+    return ("live", environment)
+
+
 def main(argv: Sequence[str] = ()) -> int:
-    args = tuple(argv)
-    if args not in ((), ("--check-email-delivery",), ("--dry-run",)):
-        print(
-            "Usage: python scripts/run_public_beta_budget_monitor.py [--check-email-delivery | --dry-run]",
-            file=sys.stderr,
-        )
+    try:
+        mode, environment = _parse_args(argv)
+    except ValueError:
+        print(USAGE, file=sys.stderr)
         return 2
-    if args == ("--dry-run",):
+    if mode == "dry-run":
         entries = {provider: os.getenv(name, "") for provider, name in SECRET_NAMES.items()}
         return _dry_run(entries)
     address = os.getenv("PESO_BUDGET_EMAIL_ADDRESS", "")
     password = os.getenv("PESO_BUDGET_GMAIL_APP_PASSWORD", "")
-    if args:
+    if mode == "check-email-delivery":
         return _check_email_delivery(address, password)
 
     try:
-        rpc = SupabaseBudgetRpc(os.getenv("PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY", ""))
+        rpc = SupabaseBudgetRpc(
+            os.getenv("PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY", ""),
+            environment=environment,
+        )
         if not address or "@" not in address or not password:
             rpc("disable_video_upload_admission", {})
             raise RuntimeError("The budget alert sender is unavailable.")
