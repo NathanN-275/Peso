@@ -1164,6 +1164,12 @@ function AnalyzedVideoPlayer({
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const canSeek = duration > 0;
+  const updateDuration = (video: HTMLVideoElement) => {
+    const length = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    setDuration(length);
+    return length;
+  };
 
   useEffect(() => {
     const video = videoRef.current;
@@ -1191,7 +1197,7 @@ function AnalyzedVideoPlayer({
 
   const seek = (nextTime: number) => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !canSeek || video.readyState < 1) return;
     video.currentTime = nextTime;
     setCurrentTime(nextTime);
   };
@@ -1214,9 +1220,12 @@ function AnalyzedVideoPlayer({
         playsInline
         preload="metadata"
         aria-label={label}
+        onLoadStart={() => setDuration(0)}
+        onEmptied={() => setDuration(0)}
+        onDurationChange={(event) => updateDuration(event.currentTarget)}
         onLoadedMetadata={(event) => {
-          setDuration(event.currentTarget.duration);
-          event.currentTarget.currentTime = Math.min(resumeTime.current, event.currentTarget.duration || 0);
+          const length = updateDuration(event.currentTarget);
+          if (length) event.currentTarget.currentTime = Math.min(resumeTime.current, length);
         }}
         onTimeUpdate={(event) => {
           if (event.currentTarget.currentSrc && event.currentTarget.readyState >= 1) {
@@ -1244,7 +1253,9 @@ function AnalyzedVideoPlayer({
           accessibilityRole="button"
           accessibilityLabel="Seek back 5 seconds"
           onPress={() => seekBy(-5)}
-          style={styles.seekButton}
+          disabled={!canSeek}
+          accessibilityState={{ disabled: !canSeek }}
+          style={[styles.seekButton, !canSeek && styles.seekDisabled]}
         >
           <Text style={styles.seekButtonText}>−5</Text>
         </Pressable>
@@ -1252,9 +1263,10 @@ function AnalyzedVideoPlayer({
           className="peso-video-range"
           type="range"
           min="0"
-          max={duration || 0}
+          disabled={!canSeek}
+          max={duration}
           step="0.01"
-          value={Math.min(currentTime, duration || 0)}
+          value={Math.min(currentTime, duration)}
           aria-label={`Seek analyzed video, ${formatTime(currentTime)} of ${formatTime(duration)}`}
           onClick={(event) => {
             const bounds = event.currentTarget.getBoundingClientRect();
@@ -1270,7 +1282,9 @@ function AnalyzedVideoPlayer({
           accessibilityRole="button"
           accessibilityLabel="Seek forward 5 seconds"
           onPress={() => seekBy(5)}
-          style={styles.seekButton}
+          disabled={!canSeek}
+          accessibilityState={{ disabled: !canSeek }}
+          style={[styles.seekButton, !canSeek && styles.seekDisabled]}
         >
           <Text style={styles.seekButtonText}>+5</Text>
         </Pressable>
@@ -2016,6 +2030,7 @@ const styles = StyleSheet.create({
   reviewControls: { minHeight: 49, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: '#090D13' },
   playButton: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand },
   playButtonText: { color: '#FFFFFF', fontSize: 9 },
+  seekDisabled: { opacity: 0.45 },
   seekButton: { minWidth: 26, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#151C28' },
   seekButtonText: { color: colors.blueText, fontFamily: fonts.bold, fontSize: 8 },
   timecode: { color: colors.textMuted, fontFamily: fonts.medium, fontSize: 8, fontVariant: ['tabular-nums'] },
