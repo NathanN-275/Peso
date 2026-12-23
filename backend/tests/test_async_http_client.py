@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.services import http_client
-from app import main
+from app import _product_api as main
 
 
 class AsyncHttpPoolTest(unittest.IsolatedAsyncioTestCase):

@@ -10,7 +10,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import main
+from . import _product_api as product
 from .services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
 
 _STAGING_API_HOST = "api-staging.usepeso.com"
@@ -21,7 +21,7 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 def create_staging_api() -> ASGIApp:
   """Guard the normal product routes without altering legacy or production apps."""
-  settings = main.settings
+  settings = product.settings
   if (
     os.getenv("PESO_DEPLOYMENT_ENVIRONMENT") != "student"
     or settings.supabase_url != SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["student"]
@@ -73,7 +73,7 @@ def create_staging_api() -> ASGIApp:
 
   async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
     if scope["type"] == "lifespan":
-      await main.app(scope, receive, send)
+      await product.app(scope, receive, send)
       return
     if scope["type"] == "websocket":
       await send({"type": "websocket.close", "code": 1008})
@@ -98,6 +98,6 @@ def create_staging_api() -> ASGIApp:
       await JSONResponse({"detail": "Staging access required."}, status_code=403,
                          headers=_NO_STORE)(scope, receive, send)
       return
-    await main.app(scope, receive, send)
+    await product.app(scope, receive, send)
 
   return guarded

@@ -10,6 +10,13 @@ until this override, the approved SHA, and the stage-only Supabase bindings are
 independently read back. Factory startup fails with missing Access configuration,
 the wrong staging database or environment, or a non-exact web CORS origin.
 
+The general entry point refuses to load if the dedicated Render service name,
+the staging web CORS origin, or any staging Access variable is present.
+This protects against a missing Docker command; it does **not** configure the
+right command or prove the provider is using the reviewed image. The legacy
+Student service shares the database project, so project identity alone is not
+an entry-point selector.
+
 Set the API-only issuer, audience and owner identity from the approved Cloudflare
 Access application. Allow only the owner with MFA. Follow Cloudflare's
 [origin verification](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)

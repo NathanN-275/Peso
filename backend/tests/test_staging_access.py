@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 import jwt
 
-from app import main, staging_origin
+from app import _product_api as main, staging_origin
 
 
 ORIGIN = "https://api-staging.usepeso.com"

@@ -42,7 +42,7 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
       'SUPABASE_SERVICE_ROLE_KEY': 'synthetic-offline', 'CLEANUP_JOB_TOKEN': 'synthetic-offline'}):
       from app.services.config import get_settings
       get_settings.cache_clear()
-      main = importlib.reload(importlib.import_module('app.main'))
+      main = importlib.reload(importlib.import_module('app._product_api'))
     self.app = main.app
     self.app.dependency_overrides[get_current_auth_context] = lambda: VerifiedAuthContext(OWNER, SESSION, 2000000000)
     self.settings = SimpleNamespace(private_media_enabled=True, private_media_public_origin=API,

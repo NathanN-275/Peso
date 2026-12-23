@@ -52,7 +52,81 @@ def certificates(directory):
 
 
 class PrivateApiLoopback(unittest.TestCase):
-  def test_student_staging_boots_general_entrypoint_with_legacy_completion(self):
+  def test_dedicated_staging_default_command_refuses_to_load(self):
+    # Check Uvicorn's import seam only; never start a listener or contact a provider.
+    for marker in ({"RENDER_SERVICE_NAME": "peso-public-beta-staging-api"},
+                   {"BACKEND_CORS_ORIGINS": "https://staging.usepeso.com"},
+                   {"PESO_STAGING_ACCESS_ISSUER": ""},
+                   {"PESO_STAGING_ACCESS_AUDIENCE": ""},
+                   {"PESO_STAGING_ACCESS_OWNER_EMAIL": ""}):
+      with self.subTest(marker=tuple(marker)):
+        checked = subprocess.run(
+          [sys.executable, "-IB", "-c", """
+import sys
+from uvicorn.importer import import_from_string
+sys.path.insert(0, sys.argv[1])
+try:
+  import_from_string("app.main:app")
+except RuntimeError as error:
+  assert "app.staging_origin:create_staging_api" in str(error), error
+else:
+  raise AssertionError("Dedicated staging must not load the generic Docker entry point")
+""", str(BACKEND)], cwd=str(BACKEND), capture_output=True, text=True, timeout=15,
+          env={"BACKEND_ENV": "production", "PESO_RUNTIME_PROFILE": "web-mvp",
+               "PESO_DEPLOYMENT_ENVIRONMENT": "student",
+               "SUPABASE_URL": "https://iseqgaewjpjcxrndibep.supabase.co",
+               "SUPABASE_SERVICE_ROLE_KEY": "synthetic-only", "CLEANUP_JOB_TOKEN": "synthetic-only",
+               "BUDGET_SHUTDOWN_TOKEN": "x" * 32, "UPLOAD_RESERVATIONS_ENABLED": "false",
+               "BACKEND_CORS_ORIGINS": "https://owner.example.invalid", **marker},
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+  def test_guarded_staging_factory_starts_in_fresh_process(self):
+    checked = subprocess.run(
+      [sys.executable, "-IB", "-c", """
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+from fastapi.testclient import TestClient
+from uvicorn.importer import import_from_string
+with patch("socket.socket.connect", side_effect=AssertionError("Unexpected network connection")):
+  factory = import_from_string("app.staging_origin:create_staging_api")
+  with TestClient(factory()) as client:
+    assert client.get("/health").status_code == 200
+    assert client.get("/health/ready").status_code == 403
+""", str(BACKEND)], cwd=str(BACKEND), capture_output=True, text=True, timeout=15,
+      env={"BACKEND_ENV": "production", "PESO_RUNTIME_PROFILE": "web-mvp", "PESO_DEPLOYMENT_ENVIRONMENT": "student",
+           "RENDER_SERVICE_NAME": "peso-public-beta-staging-api",
+           "SUPABASE_URL": "https://iseqgaewjpjcxrndibep.supabase.co", "SUPABASE_SERVICE_ROLE_KEY": "synthetic-only",
+           "CLEANUP_JOB_TOKEN": "synthetic-only", "BUDGET_SHUTDOWN_TOKEN": "x" * 32,
+           "BACKEND_CORS_ORIGINS": "https://staging.usepeso.com", "UPLOAD_RESERVATIONS_ENABLED": "false",
+           "ANALYSIS_INTAKE_ENABLED": "false", "PESO_STAGING_ACCESS_ISSUER": "https://fixture.cloudflareaccess.com",
+           "PESO_STAGING_ACCESS_AUDIENCE": "1" * 64, "PESO_STAGING_ACCESS_OWNER_EMAIL": "owner@example.invalid"},
+    )
+    self.assertEqual(checked.returncode, 0, checked.stderr)
+
+  def test_general_production_api_starts_with_its_existing_entrypoint(self):
+    checked = subprocess.run(
+      [sys.executable, "-IB", "-c", """
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+from fastapi.testclient import TestClient
+from uvicorn.importer import import_from_string
+with patch("socket.socket.connect", side_effect=AssertionError("Unexpected network connection")):
+  application = import_from_string("app.main:app")
+  with TestClient(application) as client:
+    assert client.get("/health").status_code == 200
+    assert client.get("/docs").status_code == 404
+""", str(BACKEND)], cwd=str(BACKEND), capture_output=True, text=True, timeout=15,
+      env={"BACKEND_ENV": "production", "PESO_RUNTIME_PROFILE": "web-mvp", "PESO_DEPLOYMENT_ENVIRONMENT": "production",
+           "SUPABASE_URL": "https://jfgiydtrskpqxyorvvbc.supabase.co", "SUPABASE_SERVICE_ROLE_KEY": "synthetic-only",
+           "CLEANUP_JOB_TOKEN": "synthetic-only", "BUDGET_SHUTDOWN_TOKEN": "x" * 32,
+           "BACKEND_CORS_ORIGINS": "https://usepeso.com", "UPLOAD_RESERVATIONS_ENABLED": "false"},
+    )
+    self.assertEqual(checked.returncode, 0, checked.stderr)
+
+  def test_legacy_student_boots_general_entrypoint_with_legacy_completion(self):
     # Fresh interpreter because app.main binds its ASGI app and settings at import time.
     # No credentials, networking, requests to providers or cross-test settings caches.
     checked = subprocess.run(
@@ -61,10 +135,10 @@ import sys
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 from fastapi.testclient import TestClient
-from app import main
-settings = main.settings
+from app import _product_api as product, main
+settings = product.settings
 assert settings.backend_env == "production" and settings.upload_reservations_enabled and settings.analysis_intake_enabled
-with patch.object(main, "AnalysisJobRepository") as repo:
+with patch.object(product, "AnalysisJobRepository") as repo:
   try:
     main.create_private_api()
   except RuntimeError:
@@ -115,8 +189,8 @@ with patch.object(main, "AnalysisJobRepository") as repo:
       os.environ["SUPABASE_URL"] = SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"]
       get_settings.cache_clear()
       stack.callback(get_settings.cache_clear)
-      from app import main
-      stack.enter_context(patch.object(main, "settings", get_settings()))
+      from app import _product_api as product, main
+      stack.enter_context(patch.object(product, "settings", get_settings()))
       db = MagicMock()
       db.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
         "id": 1, "enabled": False}

@@ -23,7 +23,7 @@ class ApiCompressionTest(unittest.TestCase):
       from app.services.config import get_settings
 
       get_settings.cache_clear()
-      main = importlib.import_module("app.main")
+      main = importlib.import_module("app._product_api")
       main = importlib.reload(main)
 
     gzip_middleware = [
