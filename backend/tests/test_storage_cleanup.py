@@ -5,9 +5,10 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from fastapi import HTTPException, status
+from fastapi import FastAPI, HTTPException, status
+from fastapi.testclient import TestClient
 
-from app.routes.videos import _authorize_cleanup
+from app.routes.videos import _authorize_cleanup, router as videos_router
 from app.services.config import Settings, get_settings as load_settings
 from app.services.storage_cleanup import StorageCleanupService
 
@@ -408,6 +409,34 @@ class CleanupRouteAuthorizationTest(unittest.TestCase):
 
     with patch("app.routes.videos.get_settings", return_value=dev_settings):
       _authorize_cleanup(None)
+
+  def test_cleanup_route_checks_token_before_query_validation(self) -> None:
+    app = FastAPI()
+    app.include_router(videos_router)
+    with patch("app.routes.videos.get_settings", return_value=settings(backend_env="production")):
+      with TestClient(app) as client:
+        missing = client.post("/videos/cleanup-expired?confirm=maybe")
+        wrong = client.post(
+          "/videos/cleanup-expired?confirm=maybe",
+          headers={"X-Cleanup-Token": "wrong-secret"},
+        )
+        valid = client.post(
+          "/videos/cleanup-expired?confirm=maybe",
+          headers={"X-Cleanup-Token": "cleanup-secret"},
+        )
+    self.assertEqual(missing.status_code, status.HTTP_401_UNAUTHORIZED)
+    self.assertEqual(missing.json()["detail"], "Invalid cleanup token.")
+    self.assertEqual(wrong.status_code, status.HTTP_401_UNAUTHORIZED)
+    self.assertEqual(wrong.json()["detail"], "Invalid cleanup token.")
+    self.assertEqual(valid.status_code, status.HTTP_422_UNPROCESSABLE_CONTENT)
+
+    with patch(
+      "app.routes.videos.get_settings",
+      return_value=settings(backend_env="production", cleanup_job_token=None),
+    ):
+      with TestClient(app) as client:
+        unconfigured = client.post("/videos/cleanup-expired?confirm=maybe")
+    self.assertEqual(unconfigured.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class ConfigSecurityTest(unittest.TestCase):
