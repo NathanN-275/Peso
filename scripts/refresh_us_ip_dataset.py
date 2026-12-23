@@ -33,6 +33,12 @@ MAX_NETWORKS = 400_000
 MAX_AGE = timedelta(days=35)
 ALERT_BEFORE = timedelta(days=7)
 VERSION = re.compile(r"dbip-country-lite/(\d{4}-(?:0[1-9]|1[0-2]))/([a-f0-9]{64})")
+# Matches backend/app/services/config.py SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
+# ("student" -> peso-staging, "production" -> PesoDatabase).
+PROJECT_BY_ENVIRONMENT = {
+    "production": "jfgiydtrskpqxyorvvbc",
+    "staging": "iseqgaewjpjcxrndibep",
+}
 
 # Conservatively deny IANA special-purpose space, including globally routed
 # anycast exceptions and transition mechanisms, for beta country admission.
@@ -230,22 +236,24 @@ def replace_dataset(connection, dataset: Dataset) -> None:
             raise ValueError("Dataset expired during replacement.")
 
 
-def connect_database():
+def connect_database(url: str | None = None, environment: str = "production"):
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
 
-    raw = os.environ.get("PESO_GEO_DATABASE_URL", "")
+    if not isinstance(environment, str) or environment not in PROJECT_BY_ENVIRONMENT:
+        raise ValueError("Unsupported target environment.")
+    project = PROJECT_BY_ENVIRONMENT[environment]
+    raw = os.environ.get("PESO_GEO_DATABASE_URL", "") if url is None else url
     if not raw:
         raise ValueError("Geography database credential is missing.")
     values = conninfo_to_dict(raw)
-    project = "jfgiydtrskpqxyorvvbc"
     host = values.get("host", "")
     direct = host == f"db.{project}.supabase.co" and values.get("user") == "postgres"
     pooler = bool(re.fullmatch(r"aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com", host)) and values.get("user") == f"postgres.{project}"
     if (not (direct or pooler) or values.get("dbname") != "postgres"
             or values.get("port", "5432") != "5432"
             or set(values) - {"host", "port", "user", "password", "dbname", "sslmode"}):
-        raise ValueError("Expected the reviewed PesoDatabase direct/session-pooler connection.")
+        raise ValueError(f"Expected the reviewed {environment} direct/session-pooler connection.")
     values["sslmode"] = "verify-full"
     values["port"] = "5432"
     return psycopg.connect(**values, sslrootcert="system",
@@ -270,12 +278,15 @@ def write_evidence(path: Path, record: dict) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--release", help="Release month; defaults to current month for official downloads only.")
+    parser.add_argument("--environment", choices=tuple(PROJECT_BY_ENVIRONMENT), default="production",
+                        help="Target Supabase environment; defaults to production.")
     parser.add_argument("--input", type=Path, help="Validate a previously downloaded gzip; still checked for expiry.")
-    parser.add_argument("--apply", action="store_true", help="Replace ranges in the reviewed PesoDatabase.")
+    parser.add_argument("--apply", action="store_true", help="Replace ranges in the selected environment's database.")
     parser.add_argument("--manifest", type=Path, help="Create a new sanitized input manifest and separate result before applying.")
     args = parser.parse_args()
+    project = PROJECT_BY_ENVIRONMENT[args.environment]
     if args.input and (args.apply or not args.release):
         parser.error("Local input requires --release and is validation-only; --apply must download the official source.")
     if args.apply and args.manifest is None:
@@ -303,6 +314,8 @@ def main() -> int:
             manifest_hash = write_evidence(args.manifest, {
                 "schema_version": 1, "attempt_id": attempt_id,
                 "prepared_at": datetime.now(timezone.utc).isoformat(),
+                "environment": args.environment,
+                "supabase_project_ref": project,
                 "dataset": dataset.manifest(),
                 "retrieval": "local_unverified" if args.input else "official_https",
                 "apply_requested": args.apply,
@@ -310,7 +323,7 @@ def main() -> int:
             })
         if args.apply:
             phase = "database"
-            with connect_database() as connection:
+            with connect_database(environment=args.environment) as connection:
                 apply_started = True
                 replace_dataset(connection, dataset)
                 applied = True
@@ -318,11 +331,15 @@ def main() -> int:
             phase = "result_evidence"
             write_evidence(result_path, {
                 "schema_version": 1, "attempt_id": attempt_id,
+                "environment": args.environment,
+                "supabase_project_ref": project,
                 "input_manifest_sha256": manifest_hash,
                 "apply_outcome": "committed" if applied else "not_requested",
             })
             result_written = True
         manifest = dataset.manifest()
+        manifest["environment"] = args.environment
+        manifest["supabase_project_ref"] = project
         manifest["retrieval"] = "local_unverified" if args.input else "official_https"
         manifest["applied"] = args.apply
         manifest["warning_expiring_within_7_days"] = dataset.valid_until - datetime.now(timezone.utc) <= ALERT_BEFORE
@@ -333,6 +350,8 @@ def main() -> int:
             try:
                 write_evidence(result_path, {
                     "schema_version": 1, "attempt_id": attempt_id,
+                    "environment": args.environment,
+                    "supabase_project_ref": project,
                     "input_manifest_sha256": manifest_hash,
                     "apply_outcome": "committed" if applied else "unknown" if apply_started else "not_started",
                 })

@@ -95,7 +95,13 @@ class StorageCleanupCommandTest(unittest.TestCase):
     data = self.command("--dry-run", "--include-expired-archives", exit_code=1, video_errors=["video error"])
     self.assertEqual(data["errors"], ["video error"])
     self.assertEqual(data["expired_saved_lift_exports"], 1)
-    self.command("--dry-run", video_errors=["video error"])
+    default_data = self.command("--dry-run", exit_code=1, video_errors=["video error"])
+    self.assertEqual(default_data["errors"], ["video error"])
+
+  def test_default_live_run_exits_nonzero_on_errors_without_touching_archives(self):
+    data = self.command(exit_code=1, video_errors=["video error"])
+    self.assertEqual(data["errors"], ["video error"])
+    self.jobs.list_expired.assert_not_called()
 
   def test_abbreviated_archive_flag_cannot_activate_cleanup(self):
     with patch.object(sys, "argv", ["storage_cleanup", "--include-expired"]), \
