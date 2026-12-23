@@ -7,6 +7,7 @@ cleaned in finally; unrelated staging data is never selected or changed.
 """
 import argparse
 import base64
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,12 @@ def _sanitize_error(error: BaseException, secrets_to_redact: tuple[str, ...] = (
 
 
 def main():
+  with ExitStack() as local_files:
+    report = run_verification(local_files)
+  print(json.dumps(report))
+
+
+def run_verification(local_files):
   parser = argparse.ArgumentParser(allow_abbrev=False)
   parser.add_argument('--keys-file', type=Path, required=True)
   parser.add_argument('--report', type=Path, required=True)
@@ -90,7 +97,6 @@ def main():
     return paths
 
   users = []
-  hold_created = False
   body_failed = False
   cleanup_errors = []
   run = uuid.uuid4().hex
@@ -113,9 +119,10 @@ def main():
     if args.hold_file:
       args.hold_file.parent.mkdir(parents=True, exist_ok=True)
       descriptor = os.open(args.hold_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+      # Register only after exclusive creation, before any private data is written.
+      local_files.callback(args.hold_file.unlink, missing_ok=True)
       with os.fdopen(descriptor, 'w') as session_file:
         json.dump({'project': PROJECT, 'run': run, 'users': users}, session_file)
-      hold_created = True
       print(json.dumps({'project': PROJECT, 'user_ids': report['user_ids'],
                         'hold_file': str(args.hold_file)}), flush=True)
       input('Press Enter after beta acceptance to run isolation checks and delete both users: ')
@@ -219,11 +226,9 @@ def main():
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2))
     args.report.chmod(0o600)
-    if hold_created:
-      args.hold_file.unlink(missing_ok=True)
     if cleanup_errors and not body_failed:
       raise RuntimeError(f'Student isolation cleanup failed for {len(cleanup_errors)} user(s).')
-  print(json.dumps(report))
+  return report
 
 
 if __name__ == '__main__':
