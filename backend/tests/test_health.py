@@ -17,7 +17,7 @@ with patch.dict(
   },
   clear=False,
 ):
-  from app import main
+  from app import _product_api as main
   from app.services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
 
 
@@ -35,7 +35,7 @@ class HealthRoutesTest(unittest.TestCase):
     self.assertIn("frame-ancestors 'none'", response.headers["content-security-policy"])
     self.assertEqual(response.headers["x-frame-options"], "DENY")
 
-  @patch("app.main.AnalysisJobRepository")
+  @patch("app._product_api.AnalysisJobRepository")
   def test_readiness_succeeds_when_queue_schema_is_available(self, repository_type) -> None:
     response = self.client.get("/health/ready")
 
@@ -44,7 +44,7 @@ class HealthRoutesTest(unittest.TestCase):
     self.assertEqual(response.headers["cache-control"], "no-store")
     repository_type.return_value.check_readiness.assert_called_once_with()
 
-  @patch("app.main.AnalysisJobRepository")
+  @patch("app._product_api.AnalysisJobRepository")
   def test_readiness_returns_safe_503_when_queue_schema_is_missing(self, repository_type) -> None:
     repository_type.return_value.check_readiness.side_effect = RuntimeError("column missing")
 
@@ -55,9 +55,9 @@ class HealthRoutesTest(unittest.TestCase):
     self.assertEqual(response.headers["cache-control"], "no-store")
 
 
-@patch("app.main.AnalysisJobRepository")
+@patch("app._product_api.AnalysisJobRepository")
 @patch(
-  "app.main.settings",
+  "app._product_api.settings",
   backend_env="production",
   runtime_profile="web-mvp",
   supabase_url=SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"],
@@ -104,7 +104,7 @@ class PrivateApiStartupTest(unittest.TestCase):
       check.assert_called_once_with(require_closed_upload_admission=True)
 
   def test_factory_does_not_change_general_application_routes(self, settings, repo) -> None:
-    # Staging and legacy run app.main:app, not the private production factory.
+    # The legacy product API has its own routes; the pilot must not change those.
     main.create_private_api()
     with TestClient(main.app) as client:
       for method, path in (
