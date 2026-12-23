@@ -14,7 +14,7 @@ import smtplib
 import ssl
 import sys
 from datetime import date, datetime, timezone
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
 from email.headerregistry import Address
 from email.message import EmailMessage
 from typing import Callable, Sequence
@@ -51,9 +51,18 @@ def _next_month(month: str) -> str:
     return f"{year + (number == 12):04d}-{1 if number == 12 else number + 1:02d}-01"
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Billing entry has duplicate fields.")
+    return fields
+
+
 def parse_provider(provider: str, raw: str) -> ChargeSample:
     """Reject incomplete or cross-cycle entries before any spending decision."""
-    data = json.loads(raw)
+    # A repeated field can mask an over-budget projection or stale timestamp.
+    # Keep fractional numbers exact until the cent-precision check.
+    data = json.loads(raw, object_pairs_hook=_unique_fields, parse_float=Decimal)
     if not isinstance(data, dict) or set(data) != {
         "month", "period_start", "period_end_exclusive", "checked_at",
         "source_reference", "actual_usd", "projected_usd",

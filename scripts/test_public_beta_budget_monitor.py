@@ -353,6 +353,11 @@ class MonitorTests(unittest.TestCase):
                 "PESO_SUPABASE_BILLING_JSON": entry(month="2026-08"),
                 "PESO_NETLIFY_BILLING_JSON": entry(),
             },
+            "duplicate_projection": {
+                "PESO_RENDER_BILLING_JSON": '{"projected_usd": "50.00", ' + entry()[1:],
+                "PESO_SUPABASE_BILLING_JSON": entry(),
+                "PESO_NETLIFY_BILLING_JSON": entry(),
+            },
             "malformed": {
                 "PESO_RENDER_BILLING_JSON": json.dumps(malformed_entry),
                 "PESO_SUPABASE_BILLING_JSON": entry(),
@@ -434,6 +439,11 @@ class MonitorTests(unittest.TestCase):
     def test_missing_stale_or_cross_cycle_figures_stop_intake_before_email(self):
         for entries in (
             {"render": entry(), "supabase": entry()},
+            {"render": '{"projected_usd": "50.00", ' + entry()[1:], "supabase": entry(), "netlify": entry()},
+            {"render": '{"checked_at": "2026-09-01T00:00:00Z", ' + entry()[1:],
+             "supabase": entry(), "netlify": entry()},
+            {"render": entry().replace('"projected_usd": "0.00"', '"projected_usd": 1e-400'),
+             "supabase": entry(), "netlify": entry()},
             {"render": entry(checked_at=NOW - timedelta(days=1, seconds=1)),
              "supabase": entry(), "netlify": entry()},
             {"render": entry(), "supabase": entry(month="2026-08"), "netlify": entry()},
