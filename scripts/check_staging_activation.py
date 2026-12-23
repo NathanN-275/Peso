@@ -18,6 +18,8 @@ WINDOW_FIELDS = "start_utc end_utc duration_minutes ceiling_cents"
 SERVICE_FIELDS = ("service_id database_url credential_project_ref auto_deploy state source_sha deploy_id "
                   "docker_command upload_reservations_enabled analysis_intake_enabled private_media_enabled")
 # Match the reviewed render-public-beta-staging.yaml overrides, never the generic Docker default.
+REHEARSAL_COMMAND = ("python -m uvicorn app.staging_origin:create_staging_rehearsal --factory "
+                     "--host 0.0.0.0 --port 10000 --no-proxy-headers")
 COMMANDS = {
     "api": ("python -m uvicorn app.staging_origin:create_staging_api --factory "
             "--host 0.0.0.0 --port 10000 --no-proxy-headers"),
@@ -71,7 +73,12 @@ def read(path):
     return json.loads(data, object_pairs_hook=unique)
 
 
-def check(plan, receipt, *, now, held=None):
+# This candidate has no reviewed Git commit or installed recovery image.
+# Do not turn an old artifact SHA or an untrusted receipt into a release pin.
+REVIEWED_REHEARSAL_SHA = None
+
+
+def check(plan, receipt, *, now, held=None, running=None):
     b = read(CONFIG / "staging-web-release-binding.json")
     r = read(CONFIG / "render-beta-release-binding.json")
     p = read(CONFIG / "public-beta-owner-preferences.json")
@@ -84,7 +91,12 @@ def check(plan, receipt, *, now, held=None):
             and b["site_id"] != old["site_id"] and b["api_service_id"] != b["worker_service_id"]
             and all(b[k] == r[k] and b[k] not in (old["api_service_id"], old["worker_service_id"])
                     for k in ("api_service_id", "worker_service_id")), "Conflicting staging bindings.")
-    fields(plan, "source_sha window rollback")
+    rehearsal = type(plan) is dict and "scope" in plan
+    fields(plan, "source_sha window rollback" + (" scope" if rehearsal else ""))
+    if rehearsal:
+        require(plan["scope"] == "api-only", "Explicit API-only plan required.")
+        require(REVIEWED_REHEARSAL_SHA is not None and plan["source_sha"] == REVIEWED_REHEARSAL_SHA,
+                "Health-only candidate has no matching reviewed release pin.")
     fields(receipt, "phase observed_utc target_sha window web api_origin services queue proofs budget runtime")
     sha = plan["source_sha"]
     require(matches(sha, "[a-f0-9]{40}") and sha == receipt["target_sha"], "Target SHA mismatch.")
@@ -105,15 +117,25 @@ def check(plan, receipt, *, now, held=None):
         require(type(held) is dict and held.get("phase") == "held", "Original holding receipt required.")
         # Validate at its own capture time; the running/restored readback is still checked at wall time.
         held_at = utc(held["observed_utc"])
-        require(held_at <= observed, "Holding baseline is newer than the readback.")
+        require(held_at < observed, "Holding baseline must precede the readback.")
         check(plan, held, now=held_at)
     else:
         require(held is None, "Unexpected predecessor.")
-    if phase != "restored":
+    if phase == "restored":
+        require(type(running) is dict and running.get("phase") == "running",
+                "A restoration needs the original running receipt.")
+        running_at = utc(running["observed_utc"])
+        require(running_at < observed, "Restoration must follow the running readback.")
+        check(plan, running, now=running_at, held=held)
+    else:
+        require(running is None, "Unexpected running receipt.")
         require(end - now > timedelta(minutes=10), "Leave containment and worker shutdown time.")
     baseline = plan["rollback"]
     fields(baseline, "holding_deploy api worker")
     require(baseline["holding_deploy"] == HOLDING, "Unexpected holding deploy.")
+    fields(baseline["api"], "source_sha deploy_id")
+    require(baseline["api"]["source_sha"] != "3fde3b4a5723fdccad958c7dc31ba374a665f314",
+            "Retained API lacks app.staging_origin. No compatible rollback established.")
     web = receipt["web"]
     fields(web, "site_id origin deploy_id")
     require(web["site_id"] == b["site_id"] and web["origin"] == b["site_origin"]
@@ -129,11 +151,16 @@ def check(plan, receipt, *, now, held=None):
                 "Invalid captured rollback target.")
         changed_restore_id = phase == "restored" and type(s) is dict and s.get("deploy_id") != base["deploy_id"]
         fields(s, SERVICE_FIELDS + (" rollback_lineage" if changed_restore_id else ""))
-        require(s["docker_command"] == COMMANDS[role], "Staging service command mismatch.")
+        expected_command = REHEARSAL_COMMAND if rehearsal and role == "api" else COMMANDS[role]
+        require(s["docker_command"] == expected_command, "Staging service command mismatch.")
         # Only the non-HTTP worker needs the reservation flag for its readiness check.
         require(s["upload_reservations_enabled"] is (role == "worker")
                 and s["analysis_intake_enabled"] is False and s["private_media_enabled"] is False,
                 "Compute-only intake or media settings mismatch.")
+        participates = role == "api" or not rehearsal
+        if phase == "restored" and participates:
+            require(s["deploy_id"] not in {v["deploy_id"] for v in running["services"].values()},
+                    "Running deployment cannot prove rollback.")
         if changed_restore_id:
             lineage = s["rollback_lineage"]
             fields(lineage, "target_deploy_id provider_artifact_identity_matched effective_settings_restored")
@@ -147,7 +174,10 @@ def check(plan, receipt, *, now, held=None):
         require(s["service_id"] == b[role + "_service_id"] and s["database_url"] == b["supabase_url"]
                 and s["credential_project_ref"] == ref and s["auto_deploy"] is False,
                 "Service, project, credential scope or deploy mode mismatch.")
-        if phase == "running":
+        if not participates:
+            require(not changed_restore_id, "Worker deployment changed.")
+        if phase == "running" and participates:
+            require(s["deploy_id"] != base["deploy_id"], "New deployment required.")
             require(s["state"] == "running" and s["source_sha"] == sha
                     and matches(s["deploy_id"], "dep-[a-z0-9]{20}"), "Candidate deployment not established.")
         else:
@@ -169,8 +199,10 @@ def check(plan, receipt, *, now, held=None):
                     for k in ("queued", "processing", "retry_wait")),
             "Compute-only window requires an empty active queue and fenced producers.")
     proofs = receipt["proofs"]
-    fields(proofs, " ".join(PROOFS))
-    require(all(proofs[k] is True for k in PROOFS), "Missing independent scope, protection, rollback or budget evidence.")
+    extra_proofs = ("owner_mfa_verified", "accepted_work_preserved",
+        "worker_continuously_suspended", "no_retained_image_started", "geo_current") if rehearsal else ()
+    fields(proofs, " ".join(PROOFS + extra_proofs))
+    require(all(proofs[k] is True for k in proofs), "Missing independent scope, protection, rollback or budget evidence.")
     runtime = receipt["runtime"]
     if phase == "running":
         fields(runtime, "owner_api_allowed anonymous_api_denied wrong_owner_denied direct_origin_protection_verified")
@@ -190,21 +222,28 @@ def check(plan, receipt, *, now, held=None):
     extra = cents(budget["incremental_max_cents"], positive=True)
     ceiling = cents(window["ceiling_cents"], positive=True)
     require(extra <= ceiling, "Window upper bound exceeds approved ceiling.")
+    if rehearsal:
+        require(budget["reserve_cents"] >= 500, "Minimum five dollar reserve.")
     total = monthly + ceiling + cents(budget["reserve_cents"], positive=True)
     require(total < STOP_AT, "All-in forecast reaches monthly stop threshold.")
-    return {"receipt_phase": phase, "all_in_bound_usd": str(total.quantize(Decimal(".01"))),
+    result = {"receipt_phase": phase, "all_in_bound_usd": str(total.quantize(Decimal(".01"))),
             "provider_verified": False, "authorization_granted": False, "upload_or_analysis_proven": False}
+    if rehearsal:
+        result["scope"] = "api-only"
+    return result
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("window", type=Path)
     parser.add_argument("readback", type=Path)
     parser.add_argument("--held", type=Path, help="Original, unchanged held receipt for running/restored")
+    parser.add_argument("--running", type=Path, help="Original running receipt required for restoration")
     args = parser.parse_args()
     try:
         result = check(read(args.window), read(args.readback), now=datetime.now(timezone.utc),
-                       held=read(args.held) if args.held else None)
+                       held=read(args.held) if args.held else None,
+                       running=read(args.running) if args.running else None)
     except Blocked as error:
         print(f"Blocked: {error}", file=sys.stderr)
         return 1
