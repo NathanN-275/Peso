@@ -134,6 +134,49 @@ def _check_email_delivery(address: str, app_password: str) -> int:
     return 0
 
 
+def _evaluate_entries(entries: dict[str, str], *, now: datetime):
+    return evaluate(
+        [parse_provider(provider, entries.get(provider, "")) for provider in SECRET_NAMES],
+        now=now,
+    )
+
+
+def _dry_run(entries: dict[str, str], *, now: datetime | None = None) -> int:
+    """Validate billing snapshots offline; exit 0 on valid parse, 1 on bad data."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        decision = _evaluate_entries(entries, now=now)
+    except (ValueError, TypeError, KeyError, RecursionError, DecimalException):
+        missing = [name for provider, name in SECRET_NAMES.items() if not entries.get(provider, "").strip()]
+        error_summary = (
+            f"Missing billing env vars: {', '.join(missing)}."
+            if missing
+            else "Billing entries are stale, misaligned, or invalid."
+        )
+        print(json.dumps({
+            "mode": "dry-run",
+            "month": None,
+            "actual_total_usd": None,
+            "projected_total_usd": None,
+            "would_stop": True,
+            "reached_milestones": [],
+            "stop_reason": "paused_missing_cost_data",
+            "error": error_summary,
+        }))
+        return 1
+
+    print(json.dumps({
+        "mode": "dry-run",
+        "month": decision.month,
+        "actual_total_usd": f"{decision.actual_usd:.2f}",
+        "projected_total_usd": f"{decision.projected_usd:.2f}",
+        "would_stop": decision.stop_new_uploads,
+        "reached_milestones": list(decision.reached_milestones),
+        "stop_reason": "paused_projected_budget" if decision.stop_new_uploads else None,
+    }))
+    return 0
+
+
 def process(
     entries: dict[str, str],
     rpc: Callable[[str, dict[str, object]], object],
@@ -143,8 +186,7 @@ def process(
 ) -> tuple[str, tuple[int, ...]]:
     now = now or datetime.now(timezone.utc)
     try:
-        decision = evaluate([parse_provider(provider, entries.get(provider, ""))
-                             for provider in SECRET_NAMES], now=now)
+        decision = _evaluate_entries(entries, now=now)
     except (ValueError, TypeError, KeyError, RecursionError, DecimalException):
         rpc("disable_video_upload_admission", {})
         return "paused_missing_cost_data", ()
@@ -177,12 +219,19 @@ def process(
 
 
 def main(argv: Sequence[str] = ()) -> int:
-    if argv and tuple(argv) != ("--check-email-delivery",):
-        print("Usage: python scripts/run_public_beta_budget_monitor.py [--check-email-delivery]", file=sys.stderr)
+    args = tuple(argv)
+    if args not in ((), ("--check-email-delivery",), ("--dry-run",)):
+        print(
+            "Usage: python scripts/run_public_beta_budget_monitor.py [--check-email-delivery | --dry-run]",
+            file=sys.stderr,
+        )
         return 2
+    if args == ("--dry-run",):
+        entries = {provider: os.getenv(name, "") for provider, name in SECRET_NAMES.items()}
+        return _dry_run(entries)
     address = os.getenv("PESO_BUDGET_EMAIL_ADDRESS", "")
     password = os.getenv("PESO_BUDGET_GMAIL_APP_PASSWORD", "")
-    if argv:
+    if args:
         return _check_email_delivery(address, password)
 
     try:

@@ -73,9 +73,12 @@ phase, never exception text or a connection string.
 
 `--apply` requires a new `--manifest` path, the reviewed `PESO_GEO_DATABASE_URL` secret and
 `psycopg[binary]==3.2.6` (already used by database security checks). It does not add
-a backend runtime dependency. The connection must identify selected PesoDatabase
-`jfgiydtrskpqxyorvvbc`, database `postgres`, direct Postgres or its session-pooler
-user, and port 5432. TLS uses `verify-full` with system roots; host-address/service
+a backend runtime dependency. `--environment` defaults to `production`
+(`jfgiydtrskpqxyorvvbc`); operators can opt into `--environment staging`
+(`iseqgaewjpjcxrndibep`, mapped as `student` in `backend/app/services/config.py`).
+The connection must identify the selected environment's project ref, database `postgres`,
+direct Postgres or its session-pooler user, and port 5432; cross-environment URLs and
+pooler/host mismatches reject. TLS uses `verify-full` with system roots; host-address/service
 overrides and transaction-pooler port 6543 reject. The actual session-pooler host
 must be obtained from the provider, not guessed. See Supabase's
 [connection guidance](https://supabase.com/docs/guides/database/connecting-to-postgres).
@@ -96,14 +99,23 @@ choose a new, private evidence path for each manual attempt:
 python scripts/refresh_us_ip_dataset.py --release 2026-10 --apply --manifest artifacts/us-ip-refresh/manual-20261030T200000Z.json
 ```
 
+To refresh `peso-staging` (`iseqgaewjpjcxrndibep`) using the same validation,
+atomic-swap guards, and strict project pin, pass `--environment staging` explicitly:
+
+```sh
+python scripts/refresh_us_ip_dataset.py --environment staging --release 2026-12 --apply --manifest artifacts/us-ip-refresh/staging-manual-20261222T000000Z.json
+```
+
 The create-only manifest is flushed and fsynced before connection or dispatch.
-It contains only the attempt UUID, validated source URL/version, compressed
-SHA-256, fixed expiry, counts, retrieval mode and requested action. It contains
+It contains only the attempt UUID, target `environment` and `supabase_project_ref`,
+validated source URL/version, compressed SHA-256, fixed expiry, counts, retrieval mode
+and requested action. It contains
 no database credential, environment values or exception text. An existing input
 or result path refuses a new apply rather than replacing previous evidence.
 Evidence-write failure before dispatch prevents database access.
 
-The separate `<manifest-name>.result.json` binds the attempt UUID and SHA-256 of
+The separate `<manifest-name>.result.json` binds the attempt UUID, target
+`environment` and `supabase_project_ref`, and SHA-256 of
 the immutable input manifest. `committed` means the loader observed transaction
 completion; `unknown` means dispatch began without an acknowledgement;
 `not_started` means it failed before dispatch. No result, an unreadable result,
