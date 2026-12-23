@@ -100,16 +100,142 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("Budget email check failed.", output.getvalue())
 
     def test_unknown_arguments_fail_before_reading_credentials_or_calling_services(self):
+        for argv in (["--check-email-deliver"], ["--dry-run", "--check-email-delivery"],
+                     ["--check-email-delivery", "--dry-run"], ["--dry-run", "extra"]):
+            with self.subTest(argv=argv):
+                with (
+                    patch("run_public_beta_budget_monitor.os.getenv") as getenv,
+                    patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                    patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
+                    redirect_stderr(StringIO()),
+                ):
+                    self.assertEqual(main(argv), 2)
+                getenv.assert_not_called()
+                rpc.assert_not_called()
+                smtp_ssl.assert_not_called()
+
+    def test_dry_run_healthy_snapshots_reports_verdict_without_secrets_or_io(self):
+        settings = {
+            "PESO_RENDER_BILLING_JSON": entry("4.00", "12.00"),
+            "PESO_SUPABASE_BILLING_JSON": entry("3.50", "10.00"),
+            "PESO_NETLIFY_BILLING_JSON": entry("1.25", "5.50"),
+        }
+        output = StringIO()
         with (
-            patch("run_public_beta_budget_monitor.os.getenv") as getenv,
+            patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]) as getenv,
             patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
             patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
-            redirect_stderr(StringIO()),
+            patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+            redirect_stdout(output),
         ):
-            self.assertEqual(main(["--check-email-deliver"]), 2)
-        getenv.assert_not_called()
+            mock_dt.now.return_value = NOW
+            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+            self.assertEqual(main(["--dry-run"]), 0)
+
+        self.assertEqual([call.args[0] for call in getenv.call_args_list], list(settings))
         rpc.assert_not_called()
         smtp_ssl.assert_not_called()
+        raw_out = output.getvalue()
+        self.assertNotIn("source_reference", raw_out)
+        self.assertNotIn("checked by Nathan", raw_out)
+        self.assertEqual(json.loads(raw_out), {
+            "mode": "dry-run",
+            "month": "2026-09",
+            "actual_total_usd": "8.75",
+            "projected_total_usd": "27.50",
+            "would_stop": False,
+            "reached_milestones": [],
+            "stop_reason": None,
+        })
+
+    def test_dry_run_projected_stop_exits_zero_with_stop_verdict_and_no_io(self):
+        settings = {
+            "PESO_RENDER_BILLING_JSON": entry("20.00", "25.00"),
+            "PESO_SUPABASE_BILLING_JSON": entry("10.00", "15.00"),
+            "PESO_NETLIFY_BILLING_JSON": entry("5.00", "10.00"),
+        }
+        output = StringIO()
+        with (
+            patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]) as getenv,
+            patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+            patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
+            patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+            redirect_stdout(output),
+        ):
+            mock_dt.now.return_value = NOW
+            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+            self.assertEqual(main(["--dry-run"]), 0)
+
+        self.assertEqual([call.args[0] for call in getenv.call_args_list], list(settings))
+        rpc.assert_not_called()
+        smtp_ssl.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()), {
+            "mode": "dry-run",
+            "month": "2026-09",
+            "actual_total_usd": "35.00",
+            "projected_total_usd": "50.00",
+            "would_stop": True,
+            "reached_milestones": [15, 25, 35],
+            "stop_reason": "paused_projected_budget",
+        })
+
+    def test_dry_run_invalid_missing_stale_or_cross_month_exits_one_sanitized(self):
+        secret_marker = "private-source-note-or-bad-input"
+        malformed_entry = json.loads(entry())
+        malformed_entry["checked_at"] = secret_marker
+        cases = {
+            "missing": {
+                "PESO_RENDER_BILLING_JSON": entry(),
+                "PESO_SUPABASE_BILLING_JSON": entry(),
+                "PESO_NETLIFY_BILLING_JSON": "",
+            },
+            "stale": {
+                "PESO_RENDER_BILLING_JSON": entry(checked_at=NOW - timedelta(days=1, seconds=1)),
+                "PESO_SUPABASE_BILLING_JSON": entry(),
+                "PESO_NETLIFY_BILLING_JSON": entry(),
+            },
+            "cross_month": {
+                "PESO_RENDER_BILLING_JSON": entry(),
+                "PESO_SUPABASE_BILLING_JSON": entry(month="2026-08"),
+                "PESO_NETLIFY_BILLING_JSON": entry(),
+            },
+            "malformed": {
+                "PESO_RENDER_BILLING_JSON": json.dumps(malformed_entry),
+                "PESO_SUPABASE_BILLING_JSON": entry(),
+                "PESO_NETLIFY_BILLING_JSON": entry(),
+            },
+        }
+        for label, settings in cases.items():
+            with self.subTest(case=label):
+                output = StringIO()
+                with (
+                    patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]) as getenv,
+                    patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                    patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
+                    patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                    redirect_stdout(output),
+                ):
+                    mock_dt.now.return_value = NOW
+                    mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                    self.assertEqual(main(["--dry-run"]), 1)
+
+                self.assertEqual([call.args[0] for call in getenv.call_args_list], list(settings))
+                rpc.assert_not_called()
+                smtp_ssl.assert_not_called()
+                raw_out = output.getvalue()
+                self.assertNotIn(secret_marker, raw_out)
+                self.assertNotIn("checked by Nathan", raw_out)
+                payload = json.loads(raw_out)
+                self.assertEqual(payload["mode"], "dry-run")
+                self.assertIsNone(payload["month"])
+                self.assertIsNone(payload["actual_total_usd"])
+                self.assertIsNone(payload["projected_total_usd"])
+                self.assertTrue(payload["would_stop"])
+                self.assertEqual(payload["reached_milestones"], [])
+                self.assertEqual(payload["stop_reason"], "paused_missing_cost_data")
+                self.assertTrue(payload["error"])
+                if label == "missing":
+                    self.assertIn("PESO_NETLIFY_BILLING_JSON", payload["error"])
 
     def test_combined_projection_stops_before_first_alert_and_never_auto_reopens(self):
         rpc = FakeRpc()
