@@ -100,10 +100,14 @@ python scripts/refresh_us_ip_dataset.py --release 2026-10 --apply --manifest art
 ```
 
 To refresh `peso-staging` (`iseqgaewjpjcxrndibep`) using the same validation,
-atomic-swap guards, and strict project pin, pass `--environment staging` explicitly:
+atomic-swap guards, and strict project pin, pass `--environment staging`, the explicit
+release, and the compressed archive digest from the **previously reviewed official
+validation manifest**. Do not derive this pin from the new apply download or set
+it from unreviewed output. Staging apply refuses to connect if the bytes changed;
+review the new source before choosing a new pin. Production automation is unchanged:
 
 ```sh
-python scripts/refresh_us_ip_dataset.py --environment staging --release 2026-12 --apply --manifest artifacts/us-ip-refresh/staging-manual-20261222T000000Z.json
+python scripts/refresh_us_ip_dataset.py --environment staging --release 2026-12 --expected-sha256 "$REVIEWED_ARCHIVE_SHA256" --apply --manifest artifacts/us-ip-refresh/staging-manual-20261222T000000Z.json
 ```
 
 The create-only manifest is flushed and fsynced before connection or dispatch.
