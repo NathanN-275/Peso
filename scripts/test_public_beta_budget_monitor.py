@@ -9,7 +9,14 @@ from unittest.mock import patch
 from urllib.request import Request
 from uuid import UUID
 
-from run_public_beta_budget_monitor import SupabaseBudgetRpc, main, parse_provider, process
+from run_public_beta_budget_monitor import (
+    ORIGIN_BY_ENVIRONMENT,
+    SupabaseBudgetRpc,
+    gmail_sender,
+    main,
+    parse_provider,
+    process,
+)
 
 
 NOW = datetime(2026, 9, 23, 20, 0, tzinfo=timezone.utc)
@@ -100,8 +107,37 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("Budget email check failed.", output.getvalue())
 
     def test_unknown_arguments_fail_before_reading_credentials_or_calling_services(self):
-        for argv in (["--check-email-deliver"], ["--dry-run", "--check-email-delivery"],
-                     ["--check-email-delivery", "--dry-run"], ["--dry-run", "extra"]):
+        invalid_invocations = (
+            ["--check-email-deliver"],
+            ["--dry"],
+            ["--env", "staging"],
+            ["--env=staging"],
+            ["-e", "staging"],
+            ["--dry-run", "--check-email-delivery"],
+            ["--check-email-delivery", "--dry-run"],
+            ["--check-email-delivery", "--environment", "production"],
+            ["--check-email-delivery", "--environment", "staging"],
+            ["--check-email-delivery", "--environment=staging"],
+            ["--dry-run", "--dry-run"],
+            ["--check-email-delivery", "--check-email-delivery"],
+            ["--environment", "production", "--environment", "staging"],
+            ["--environment=production", "--environment=staging"],
+            ["--environment", "staging", "--environment=staging"],
+            ["--environment", "student"],
+            ["--environment", "prod"],
+            ["--environment", ""],
+            ["--environment="],
+            ["--environment", "https://evil.example"],
+            ["--environment"],
+            ["--environment", "--dry-run"],
+            ["--dry-run", "extra"],
+            ["--environment", "staging", "extra"],
+            ["--dry-run=true"],
+            ["--unknown"],
+            ["--"],
+            ["--", "--dry-run"],
+        )
+        for argv in invalid_invocations:
             with self.subTest(argv=argv):
                 with (
                     patch("run_public_beta_budget_monitor.os.getenv") as getenv,
@@ -113,6 +149,124 @@ class MonitorTests(unittest.TestCase):
                 getenv.assert_not_called()
                 rpc.assert_not_called()
                 smtp_ssl.assert_not_called()
+
+    def test_environment_pins_match_production_and_staging_origins(self):
+        self.assertEqual(ORIGIN_BY_ENVIRONMENT, {
+            "production": "https://jfgiydtrskpqxyorvvbc.supabase.co",
+            "staging": "https://iseqgaewjpjcxrndibep.supabase.co",
+        })
+        for invalid in ("student", "prod", "", None, "https://evil.example"):
+            with self.subTest(environment=invalid), self.assertRaisesRegex(ValueError, "environment"):
+                SupabaseBudgetRpc("fixture-key", environment=invalid)
+
+    def test_budget_rpc_targets_pinned_environment_origin(self):
+        class DummyResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, _limit):
+                return b"true"
+
+        for kwargs, expected_origin in (
+            ({}, ORIGIN_BY_ENVIRONMENT["production"]),
+            ({"environment": "production"}, ORIGIN_BY_ENVIRONMENT["production"]),
+            ({"environment": "staging"}, ORIGIN_BY_ENVIRONMENT["staging"]),
+        ):
+            with self.subTest(kwargs=kwargs):
+                with patch("run_public_beta_budget_monitor.build_opener") as build_opener:
+                    opener = build_opener.return_value
+                    opener.open.return_value = DummyResponse()
+                    rpc = SupabaseBudgetRpc("fixture-key", **kwargs)
+                    self.assertTrue(rpc("claim_budget_alert", {"p_threshold_usd": 15}))
+                request = opener.open.call_args.args[0]
+                self.assertEqual(request.full_url, f"{expected_origin}/rest/v1/rpc/claim_budget_alert")
+
+    def test_live_environment_flag_routes_rpc_and_defaults_to_production(self):
+        for argv, expected_env in (
+            ([], "production"),
+            (["--environment", "production"], "production"),
+            (["--environment=production"], "production"),
+            (["--environment", "staging"], "staging"),
+            (["--environment=staging"], "staging"),
+        ):
+            with self.subTest(argv=argv):
+                rpc = FakeRpc()
+                settings = {
+                    "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "production-fixture",
+                    "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "staging-fixture",
+                    "PESO_BUDGET_EMAIL_ADDRESS": "operator@example.invalid",
+                    "PESO_BUDGET_GMAIL_APP_PASSWORD": "fixture-password",
+                    "PESO_RENDER_BILLING_JSON": entry("1.00", "2.00"),
+                    "PESO_SUPABASE_BILLING_JSON": entry("1.00", "2.00"),
+                    "PESO_NETLIFY_BILLING_JSON": entry("1.00", "2.00"),
+                }
+                with (
+                    patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]),
+                    patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc) as rpc_cls,
+                    patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                    redirect_stdout(StringIO()),
+                ):
+                    mock_dt.now.return_value = NOW
+                    mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                    self.assertEqual(main(argv), 0)
+                rpc_cls.assert_called_once_with(f"{expected_env}-fixture", environment=expected_env)
+                self.assertEqual(rpc.calls, [])
+
+    def test_live_targets_never_fall_back_to_the_other_service_key(self):
+        for target, other_key in (
+            ("staging", "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY"),
+            ("production", "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY"),
+        ):
+            with (
+                self.subTest(target=target),
+                patch.dict(os.environ, {other_key: "other-project-fixture"}, clear=True),
+                patch("run_public_beta_budget_monitor.build_opener") as opener,
+                patch("run_public_beta_budget_monitor._send_gmail_message") as send,
+                redirect_stderr(StringIO()),
+            ):
+                self.assertEqual(main(["--environment", target]), 1)
+                opener.assert_not_called()
+                send.assert_not_called()
+
+    def test_only_staging_alerts_have_staging_subject_prefix(self):
+        from types import SimpleNamespace
+        decision = SimpleNamespace(actual_usd=15, projected_usd=20)
+        for target, prefix in (("staging", "[STAGING] "), ("production", "")):
+            with self.subTest(target=target), patch("run_public_beta_budget_monitor._send_gmail_message") as send:
+                gmail_sender("operator@example.invalid", "fixture", environment=target)(15, "2026-09", decision)
+                self.assertEqual(send.call_args.args[2], f"{prefix}Peso budget: $15 actual spending reached in 2026-09")
+
+    def test_dry_run_accepts_optional_environment_without_network_calls(self):
+        settings = {
+            "PESO_RENDER_BILLING_JSON": entry("4.00", "12.00"),
+            "PESO_SUPABASE_BILLING_JSON": entry("3.50", "10.00"),
+            "PESO_NETLIFY_BILLING_JSON": entry("1.25", "5.50"),
+        }
+        for argv in (
+            ["--dry-run", "--environment", "production"],
+            ["--environment=production", "--dry-run"],
+            ["--dry-run", "--environment", "staging"],
+            ["--environment=staging", "--dry-run"],
+        ):
+            with self.subTest(argv=argv):
+                output = StringIO()
+                with (
+                    patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]) as getenv,
+                    patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                    patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
+                    patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                    redirect_stdout(output),
+                ):
+                    mock_dt.now.return_value = NOW
+                    mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                    self.assertEqual(main(argv), 0)
+                self.assertEqual([call.args[0] for call in getenv.call_args_list], list(settings))
+                rpc.assert_not_called()
+                smtp_ssl.assert_not_called()
+                self.assertEqual(json.loads(output.getvalue())["mode"], "dry-run")
 
     def test_dry_run_healthy_snapshots_reports_verdict_without_secrets_or_io(self):
         settings = {

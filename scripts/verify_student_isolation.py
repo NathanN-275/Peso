@@ -19,8 +19,16 @@ PROJECT = 'iseqgaewjpjcxrndibep'
 BASE = f'https://{PROJECT}.supabase.co'
 
 
+def _sanitize_error(error: BaseException, secrets_to_redact: tuple[str, ...] = ()) -> str:
+  message = str(error)
+  for value in secrets_to_redact:
+    if value:
+      message = message.replace(value, '[redacted]')
+  return f'{type(error).__name__}: {message}' if message else type(error).__name__
+
+
 def main():
-  parser = argparse.ArgumentParser()
+  parser = argparse.ArgumentParser(allow_abbrev=False)
   parser.add_argument('--keys-file', type=Path, required=True)
   parser.add_argument('--report', type=Path, required=True)
   parser.add_argument('--hold-file', type=Path,
@@ -83,6 +91,8 @@ def main():
 
   users = []
   hold_created = False
+  body_failed = False
+  cleanup_errors = []
   run = uuid.uuid4().hex
   report = {'project': PROJECT, 'run': run, 'checks': [], 'cleanup': []}
   try:
@@ -138,44 +148,81 @@ def main():
       status, _ = request('/storage/v1/object/authenticated/videos/' + object_path, token=user['token'])
       assert status == 200, 'Cross-owner storage deletion succeeded'
       report['checks'].append({'owner': user['id'], 'database_read_update_delete': 'isolated', 'storage_read_delete': 'isolated'})
+  except BaseException:
+    body_failed = True
+    raise
   finally:
+    redacted_values = tuple(
+      value
+      for value in (
+        owner,
+        anon,
+        *(u.get('token', '') for u in users),
+        *(u.get('password', '') for u in users),
+        *(u.get('email', '') for u in users),
+      )
+      if value
+    )
     # Storage objects do not cascade when auth users are deleted. The held
     # beta run may create source, playback, thumbnail, and export objects.
     for user in users:
-      _, reservations = request(f"/rest/v1/upload_reservations?user_id=eq.{user['id']}&select=id")
-      _, videos = request(f"/rest/v1/videos?user_id=eq.{user['id']}&select=id")
-      for bucket in ['videos', 'saved-lift-exports', 'profile-avatars']:
-        paths = owned_storage_paths(bucket, user['id'])
-        if paths:
-          request(f'/storage/v1/object/{bucket}', method='DELETE', body={'prefixes': paths})
-        assert owned_storage_paths(bucket, user['id']) == [], 'Test user storage objects were not cleaned up'
-      if user.get('token'):
-        request('/auth/v1/logout?scope=global', method='POST', token=user['token'])
-      request('/auth/v1/admin/users/' + user['id'], method='DELETE')
-      status, _ = request('/auth/v1/admin/users/' + user['id'], allow_error=True)
-      assert status == 404, 'Test Auth user was not deleted'
-      for reservation in reservations:
-        request(f"/rest/v1/upload_reservations?id=eq.{reservation['id']}", method='DELETE')
-      _, rows = request(f"/rest/v1/videos?user_id=eq.{user['id']}&select=id")
-      assert rows == [], 'Test user rows were not cleaned up'
-      for video in videos:
-        for table in ['analysis_jobs', 'analysis_results']:
-          _, related = request(f"/rest/v1/{table}?video_id=eq.{video['id']}&select=id")
-          assert related == [], f'Test user {table} rows were not cleaned up'
-      _, exports = request(f"/rest/v1/saved_lift_export_jobs?user_id=eq.{user['id']}&select=id")
-      assert exports == [], 'Test user export jobs were not cleaned up'
-      _, remaining_reservations = request(
-        f"/rest/v1/upload_reservations?blob_path=like.{user['id']}/*&select=id"
-      )
-      assert remaining_reservations == [], 'Test user reservation rows were not cleaned up'
-      report['cleanup'].append({'user': user['id'], 'sessions_revoked': True,
-                                'user_deleted': True, 'rows_removed': True,
-                                'reservations_removed': True, 'storage_removed': True})
+      storage_removed = False
+      sessions_revoked = False
+      user_deleted = False
+      reservations_removed = False
+      rows_removed = False
+      try:
+        _, reservations = request(f"/rest/v1/upload_reservations?user_id=eq.{user['id']}&select=id")
+        _, videos = request(f"/rest/v1/videos?user_id=eq.{user['id']}&select=id")
+        for bucket in ['videos', 'saved-lift-exports', 'profile-avatars']:
+          paths = owned_storage_paths(bucket, user['id'])
+          if paths:
+            request(f'/storage/v1/object/{bucket}', method='DELETE', body={'prefixes': paths})
+          assert owned_storage_paths(bucket, user['id']) == [], 'Test user storage objects were not cleaned up'
+        storage_removed = True
+        if user.get('token'):
+          request('/auth/v1/logout?scope=global', method='POST', token=user['token'])
+        sessions_revoked = True
+        request('/auth/v1/admin/users/' + user['id'], method='DELETE')
+        status, _ = request('/auth/v1/admin/users/' + user['id'], allow_error=True)
+        assert status == 404, 'Test Auth user was not deleted'
+        user_deleted = True
+        for reservation in reservations:
+          request(f"/rest/v1/upload_reservations?id=eq.{reservation['id']}", method='DELETE')
+        _, rows = request(f"/rest/v1/videos?user_id=eq.{user['id']}&select=id")
+        assert rows == [], 'Test user rows were not cleaned up'
+        for video in videos:
+          for table in ['analysis_jobs', 'analysis_results']:
+            _, related = request(f"/rest/v1/{table}?video_id=eq.{video['id']}&select=id")
+            assert related == [], f'Test user {table} rows were not cleaned up'
+        _, exports = request(f"/rest/v1/saved_lift_export_jobs?user_id=eq.{user['id']}&select=id")
+        assert exports == [], 'Test user export jobs were not cleaned up'
+        _, remaining_reservations = request(
+          f"/rest/v1/upload_reservations?blob_path=like.{user['id']}/*&select=id"
+        )
+        assert remaining_reservations == [], 'Test user reservation rows were not cleaned up'
+        reservations_removed = True
+        rows_removed = True
+        report['cleanup'].append({'user': user['id'], 'sessions_revoked': True,
+                                  'user_deleted': True, 'rows_removed': True,
+                                  'reservations_removed': True, 'storage_removed': True})
+      except Exception as error:
+        sanitized = _sanitize_error(error, redacted_values)
+        cleanup_errors.append({'user': user['id'], 'error': sanitized})
+        report['cleanup'].append({'user': user['id'], 'sessions_revoked': sessions_revoked,
+                                  'user_deleted': user_deleted, 'rows_removed': rows_removed,
+                                  'reservations_removed': reservations_removed,
+                                  'storage_removed': storage_removed,
+                                  'error': sanitized})
+    if cleanup_errors:
+      report['cleanup_errors'] = cleanup_errors
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2))
     args.report.chmod(0o600)
     if hold_created:
       args.hold_file.unlink(missing_ok=True)
+    if cleanup_errors and not body_failed:
+      raise RuntimeError(f'Student isolation cleanup failed for {len(cleanup_errors)} user(s).')
   print(json.dumps(report))
 
 

@@ -181,6 +181,19 @@ unreachable, the runner cannot enforce a new stop and exits with a failure;
 investigate the current intake state immediately. An already stopped intake
 remains stopped. Existing accepted uploads and analysis continue after a stop.
 
+### Staging budget monitor
+
+The default target remains production. For offline evaluation use
+`python scripts/run_public_beta_budget_monitor.py --environment staging --dry-run`.
+This checks the three billing inputs without testing credentials or connectivity.
+
+A separately approved live staging run requires `--environment staging` and
+`PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY` from peso-staging. Keep the
+production key out of the staging shell. Neither target falls back to the other
+key. A missing key means the monitor cannot stop uploads. Live staging runs
+can disable staging uploads, write alert records and send real email through
+the same Gmail settings. Staging alert subjects begin with `[STAGING]`.
+
 ## Accepted-work cost and rollback rehearsal | review only
 
 [Render's build-pipeline spend limit](https://render.com/docs/build-pipeline#setting-a-spend-limit)
