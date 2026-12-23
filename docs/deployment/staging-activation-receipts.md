@@ -78,7 +78,7 @@ summary and uses the system UTC clock. It never fetches a resource.
 - **Readback**: `phase`, `observed_utc`, independently selected `target_sha`
   and `window`, `web` (site ID, origin, deploy ID), `api_origin`, both
   `services` (ID, project URL and credential-project reference, auto-deploy
-  boolean, state, source, deployment ID), `queue`, `proofs`, `budget`,
+  boolean, state, source, deployment ID and settings below), `queue`, `proofs`, `budget`,
   `runtime`. Every held/running/restored readback includes fresh integer
   counts for the three active states and literal `all_producers_fenced: true`
   backed by independent evidence up to that observation. Terminal job history
@@ -95,6 +95,24 @@ summary and uses the system UTC clock. It never fetches a resource.
   observation time; individually recheck reused facts. Start the held check
   inside the approved window, before any mutation. Reserve more than ten
   minutes for containment and graceful shutdown; use more if operations need it.
+
+### Required service settings in all three phases
+
+Read the effective settings independently for each service. A blank API
+override blocks the held check. Never copy expected values into a receipt
+without a provider readback. An old image may lack the staging factory.
+Resolve that risk before resuming either service.
+
+| Field | API | Worker |
+| --- | --- | --- |
+| `docker_command` | `python -m uvicorn app.staging_origin:create_staging_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers` | `python -m app.jobs.analysis_worker` |
+| `upload_reservations_enabled` | false | true |
+| `analysis_intake_enabled` | false | false |
+| `private_media_enabled` | false | false |
+
+Use JSON booleans. The worker requires the reservation flag for readiness.
+It can still poll the queue. Check [verified reservations](../staging-reservation-triage.md)
+before any later intake window.
 
 From repository root:
 

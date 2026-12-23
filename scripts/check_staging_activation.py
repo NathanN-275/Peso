@@ -15,7 +15,14 @@ HOLDING = "6afbc190c9a060d455a54082"
 ROLES = ("api", "worker")
 MAX_AGE = timedelta(minutes=15)
 WINDOW_FIELDS = "start_utc end_utc duration_minutes ceiling_cents"
-SERVICE_FIELDS = "service_id database_url credential_project_ref auto_deploy state source_sha deploy_id"
+SERVICE_FIELDS = ("service_id database_url credential_project_ref auto_deploy state source_sha deploy_id "
+                  "docker_command upload_reservations_enabled analysis_intake_enabled private_media_enabled")
+# Match the reviewed render-public-beta-staging.yaml overrides, never the generic Docker default.
+COMMANDS = {
+    "api": ("python -m uvicorn app.staging_origin:create_staging_api --factory "
+            "--host 0.0.0.0 --port 10000 --no-proxy-headers"),
+    "worker": "python -m app.jobs.analysis_worker",
+}
 PROOFS = ("append_only_isolation_verified", "all_credential_sources_staging_only",
           "protected_all_web_aliases", "anonymous_web_denied_owner_verified",
           "api_policy_all_ingress_reviewed", "automatic_web_publication_off",
@@ -122,6 +129,11 @@ def check(plan, receipt, *, now, held=None):
                 "Invalid captured rollback target.")
         changed_restore_id = phase == "restored" and type(s) is dict and s.get("deploy_id") != base["deploy_id"]
         fields(s, SERVICE_FIELDS + (" rollback_lineage" if changed_restore_id else ""))
+        require(s["docker_command"] == COMMANDS[role], "Staging service command mismatch.")
+        # Only the non-HTTP worker needs the reservation flag for its readiness check.
+        require(s["upload_reservations_enabled"] is (role == "worker")
+                and s["analysis_intake_enabled"] is False and s["private_media_enabled"] is False,
+                "Compute-only intake or media settings mismatch.")
         if changed_restore_id:
             lineage = s["rollback_lineage"]
             fields(lineage, "target_deploy_id provider_artifact_identity_matched effective_settings_restored")

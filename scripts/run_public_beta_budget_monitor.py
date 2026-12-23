@@ -14,7 +14,7 @@ import smtplib
 import ssl
 import sys
 from datetime import date, datetime, timezone
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
 from email.headerregistry import Address
 from email.message import EmailMessage
 from typing import Callable, Sequence
@@ -51,9 +51,50 @@ def _next_month(month: str) -> str:
     return f"{year + (number == 12):04d}-{1 if number == 12 else number + 1:02d}-01"
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Billing entry has duplicate fields.")
+    return fields
+
+
+def _number_token(token: str) -> Decimal:
+    # Bound work before parsing integers, long decimals or adversarial exponents.
+    if len(token) > 128:
+        raise ValueError("Billing amount too long.")
+    return Decimal(token)
+
+
+def _billing_amount(value: object) -> Decimal:
+    # Quoted operator values retain their existing explicit cent-scale contract.
+    # Only unquoted JSON numbers may shed mathematically irrelevant zeroes.
+    numeric = isinstance(value, Decimal)
+    if not numeric and not isinstance(value, str):
+        raise ValueError("Billing amount must be decimal.")
+    amount = value if numeric else _number_token(value)
+    if not amount.is_finite() or amount < 0 or (amount and amount.adjusted() >= 24):
+        raise ValueError("Billing amount outside supported range.")
+    sign, digits, exponent = amount.as_tuple()
+    if numeric and amount.is_zero():
+        return Decimal(0)
+    if exponent < -2:
+        extra = -2 - exponent
+        if not numeric or extra >= len(digits) or any(digits[-extra:]):
+            raise ValueError("Billing amount has sub-cent precision.")
+        # No normalize(), quantization or float conversion: none of the
+        # discarded digits is significant, even beyond context precision.
+        return Decimal((sign, digits[:-extra], -2))
+    return amount if amount else Decimal(0)
+
+
 def parse_provider(provider: str, raw: str) -> ChargeSample:
     """Reject incomplete or cross-cycle entries before any spending decision."""
-    data = json.loads(raw)
+    # A repeated field can mask an over-budget projection or stale timestamp.
+    # Keep fractional numbers exact until the cent-precision check.
+    if len(raw) > 65536:
+        raise ValueError("Billing entry too large.")
+    data = json.loads(raw, object_pairs_hook=_unique_fields,
+                      parse_float=_number_token, parse_int=_number_token)
     if not isinstance(data, dict) or set(data) != {
         "month", "period_start", "period_end_exclusive", "checked_at",
         "source_reference", "actual_usd", "projected_usd",
@@ -70,7 +111,8 @@ def parse_provider(provider: str, raw: str) -> ChargeSample:
     if not isinstance(data["checked_at"], str):
         raise ValueError("Billing entry must include a timestamp.")
     checked = datetime.fromisoformat(data["checked_at"].replace("Z", "+00:00"))
-    return ChargeSample(provider, month, checked, data["actual_usd"], data["projected_usd"])
+    return ChargeSample(provider, month, checked, _billing_amount(data["actual_usd"]),
+                        _billing_amount(data["projected_usd"]))
 
 
 class NoRedirect(HTTPRedirectHandler):

@@ -24,7 +24,11 @@ def fixture():
         plan["rollback"][role] = baseline
         receipt["services"][role] = dict(baseline, service_id=binding[role+"_service_id"],
             database_url=binding["supabase_url"], credential_project_ref=binding["supabase_url"].split("/")[2].split(".")[0],
-            auto_deploy=False, state="suspended")
+            auto_deploy=False, state="suspended",
+            docker_command=("python -m uvicorn app.staging_origin:create_staging_api --factory "
+                            "--host 0.0.0.0 --port 10000 --no-proxy-headers" if role == "api"
+                            else "python -m app.jobs.analysis_worker"),
+            upload_reservations_enabled=role == "worker", analysis_intake_enabled=False, private_media_enabled=False)
     receipt["budget"] = dict(providers={name: dict(month="2032-04", observed_utc="2032-04-01T11:59:00Z",
             actual_cents=100, projected_cents=500) for name in ("render", "netlify", "supabase")},
         other_monthly_cents=20, reserve_cents=50, incremental_max_cents=60)
@@ -84,6 +88,24 @@ class StagingActivationTests(unittest.TestCase):
                                 ("all_producers_fenced", False), ("all_producers_fenced", 1)):
                 with self.subTest(phase=phase, field=path, value=value):
                     self.blocked_changes(receipt, [("queue." + path, value)], **prior)
+
+    def test_compute_only_service_settings_required_in_every_phase(self):
+        for phase, receipt in (("held", self.held), ("running", running(self.held)),
+                               ("restored", dict(self.held, phase="restored"))):
+            prior = {} if phase == "held" else {"held": self.held}
+            for role in ("api", "worker"):
+                for key, bad_values in (
+                    ("docker_command", ("", "python -m uvicorn app.main:app", None)),
+                    ("upload_reservations_enabled", (role == "api", int(role == "worker"))),
+                    ("analysis_intake_enabled", (True, 0, "false")),
+                    ("private_media_enabled", (True, 0, "false")),
+                ):
+                    path = f"services.{role}.{key}"
+                    missing = deepcopy(receipt)
+                    missing["services"][role].pop(key, None)
+                    with self.subTest(phase=phase, missing=path), self.assertRaises(ValueError):
+                        self.verify(missing, **prior)
+                    self.blocked_changes(receipt, [(path, value) for value in bad_values], **prior)
 
     def test_binding_and_credential_substitution(self):
         old = read(CONFIG / "combined-web-release-binding.json")
