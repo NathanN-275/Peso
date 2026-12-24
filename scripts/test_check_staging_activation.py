@@ -37,7 +37,7 @@ def fixture():
 
 def running(held):
     receipt = deepcopy(held)
-    receipt.update(phase="running", observed_utc="2032-04-01T12:05:00Z",
+    receipt.update(phase="running", observed_utc="2032-04-01T12:04:00Z",
                    runtime=dict(owner_api_allowed=True, anonymous_api_denied=True,
                                 wrong_owner_denied=True, direct_origin_protection_verified=True))
     for role, token in (("api", "d"), ("worker", "e")):
@@ -53,6 +53,8 @@ class StagingActivationTests(unittest.TestCase):
         self.plan, self.held = fixture()
 
     def verify(self, receipt, **kw):
+        if receipt["phase"] == "restored":
+            kw.setdefault("running", running(self.held))
         return check(self.plan, receipt, now=kw.pop("now", NOW), **kw)
 
     def blocked_changes(self, receipt, changes, **kw):
@@ -73,11 +75,11 @@ class StagingActivationTests(unittest.TestCase):
 
     def test_valid_running_and_restored_sequences(self):
         self.assertEqual(self.verify(running(self.held), held=self.held)["receipt_phase"], "running")
-        self.assertEqual(self.verify(dict(self.held, phase="restored"), held=self.held)["receipt_phase"], "restored")
+        self.assertEqual(self.verify(dict(self.held, phase="restored", observed_utc="2032-04-01T12:05:00Z"), held=self.held)["receipt_phase"], "restored")
 
     def test_compute_window_requires_fenced_empty_queue_in_every_phase(self):
         for phase, receipt in (("held", self.held), ("running", running(self.held)),
-                               ("restored", dict(self.held, phase="restored"))):
+                               ("restored", dict(self.held, phase="restored", observed_utc="2032-04-01T12:05:00Z"))):
             prior = {} if phase == "held" else {"held": self.held}
             missing = deepcopy(receipt)
             missing.pop("queue", None)
@@ -91,7 +93,7 @@ class StagingActivationTests(unittest.TestCase):
 
     def test_compute_only_service_settings_required_in_every_phase(self):
         for phase, receipt in (("held", self.held), ("running", running(self.held)),
-                               ("restored", dict(self.held, phase="restored"))):
+                               ("restored", dict(self.held, phase="restored", observed_utc="2032-04-01T12:05:00Z"))):
             prior = {} if phase == "held" else {"held": self.held}
             for role in ("api", "worker"):
                 for key, bad_values in (
@@ -152,20 +154,33 @@ class StagingActivationTests(unittest.TestCase):
             ("runtime.wrong_owner_denied", False), ("runtime.direct_origin_protection_verified", 1)], held=self.held)
 
     def test_restored_requires_exact_retained_ids_and_suspension(self):
-        self.blocked_changes(dict(self.held, phase="restored"), [
+        self.blocked_changes(dict(self.held, phase="restored", observed_utc="2032-04-01T12:05:00Z"), [
             ("services.worker.deploy_id", "dep-"+"e"*20), ("services.api.state", "running"),
             ("web.deploy_id", "c"*24)], held=self.held)
 
     def test_new_rollback_deployment_requires_positive_provider_lineage(self):
-        receipt = dict(deepcopy(self.held), phase="restored")
+        receipt = dict(deepcopy(self.held), phase="restored", observed_utc="2032-04-01T12:05:00Z")
         baseline = self.plan["rollback"]["worker"]["deploy_id"]
-        receipt["services"]["worker"].update(deploy_id="dep-"+"e"*20, rollback_lineage=dict(
+        receipt["services"]["worker"].update(deploy_id="dep-"+"g"*20, rollback_lineage=dict(
             target_deploy_id=baseline, provider_artifact_identity_matched=True, effective_settings_restored=True))
         self.assertEqual(self.verify(receipt, held=self.held)["receipt_phase"], "restored")
         self.blocked_changes(receipt, [("services.worker.rollback_lineage.target_deploy_id", "dep-"+"c"*20),
             ("services.worker.rollback_lineage.provider_artifact_identity_matched", False),
             ("services.worker.rollback_lineage.effective_settings_restored", 1),
             ("services.worker.source_sha", "e"*40)], held=self.held)
+
+    def test_restoration_rejects_reuse_of_either_running_deployment(self):
+        live = running(self.held)
+        for role in ("api", "worker"):
+            for service in live["services"].values():
+                restored = dict(deepcopy(self.held), phase="restored", observed_utc="2032-04-01T12:05:00Z")
+                target = restored["services"][role]
+                target.update(deploy_id=service["deploy_id"], rollback_lineage=dict(
+                    target_deploy_id=target["deploy_id"], provider_artifact_identity_matched=True,
+                    effective_settings_restored=True))
+                with self.subTest(role=role, deployment=service["deploy_id"]), self.assertRaisesRegex(
+                        ValueError, "cannot prove rollback"):
+                    self.verify(restored, held=self.held, running=live)
 
     def test_all_includes_full_approved_ceiling_other_costs_and_positive_reserve(self):
         budget = self.held["budget"]
