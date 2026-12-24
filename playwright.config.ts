@@ -13,7 +13,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.PESO_E2E_WEB_BASE_URL,
     serviceWorkers: 'block',
-    headless: false,
+    headless: process.env.PESO_E2E_HEADED === 'true' ? false : true,
     storageState: process.env.PESO_E2E_STORAGE_STATE,
     permissions: ['camera'],
     trace: 'retain-on-failure',
@@ -28,6 +28,31 @@ export default defineConfig({
         launchOptions: {
           args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
         },
+      },
+    },
+    {
+      name: 'firefox',
+      use: { ...devices['Desktop Firefox'] },
+    },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'] },
+    },
+    {
+      name: 'mobile-chrome',
+      use: {
+        ...devices['Pixel 7'],
+        viewport: { width: 390, height: 844 },
+        launchOptions: {
+          args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+        },
+      },
+    },
+    {
+      name: 'mobile-safari',
+      use: {
+        ...devices['iPhone 14'],
+        viewport: { width: 390, height: 844 },
       },
     },
   ],

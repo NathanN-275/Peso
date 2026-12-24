@@ -229,6 +229,34 @@ class TestHealthOnlyRehearsal(StagingFixture):
           self.assertEqual(rejected.status_code, 403)
           self.assertEqual(rejected.headers["Cache-Control"], "no-store")
 
+  def test_staging_api_host_parameterization_and_validation(self):
+    custom_host = "api-staging-rehearsal.usepeso.com"
+    with patch.dict(os.environ, {"STAGING_API_HOST": custom_host}), self.client() as client, patch.object(
+      staging_origin, "check_queue_readiness"
+    ):
+      allowed = client.get("/health/ready", headers={**self.access_headers(), "Host": custom_host})
+      self.assertEqual(allowed.status_code, 200)
+      default_rejected = client.get("/health/ready", headers=self.access_headers())
+      self.assertEqual(default_rejected.status_code, 403)
+    for bad_host in (
+      "",
+      " ",
+      "*.usepeso.com",
+      "https://api-staging.usepeso.com",
+      "api-staging.usepeso.com:443",
+      "api-staging.usepeso.com/health",
+      "api-staging.usepeso.com?x=1",
+      "API-STAGING.usepeso.com",
+      "api-staging.usepeso.com.",
+      "localhost",
+      "127.0.0.1",
+      "peso-rehearsal.onrender.com",
+      "api staging.usepeso.com",
+    ):
+      with self.subTest(bad_host=bad_host), patch.dict(os.environ, {"STAGING_API_HOST": bad_host}):
+        with self.assertRaisesRegex(RuntimeError, "STAGING_API_HOST"):
+          staging_origin.create_staging_rehearsal()
+
   def test_flags_are_mandatory_and_must_match(self):
     for key in ("ANALYSIS_INTAKE_ENABLED", "PRIVATE_MEDIA_ENABLED", "UPLOAD_RESERVATIONS_ENABLED"):
       for value in (None, "true", "0", ""):

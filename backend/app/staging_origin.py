@@ -17,10 +17,26 @@ from .services.queue_readiness import check_queue_readiness
 from .services.security_logging import configure_security_logging
 from .services.supabase_client import get_supabase_admin_client
 
-_STAGING_API_HOST = "api-staging.usepeso.com"
+_DEFAULT_STAGING_API_HOST = "api-staging.usepeso.com"
+_STAGING_API_HOST_PATTERN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 _STAGING_WEB_ORIGIN = "https://staging.usepeso.com"
 _ACCESS_HEADER = "cf-access-jwt-assertion"
 _NO_STORE = {"Cache-Control": "no-store"}
+
+
+def _resolve_staging_api_host() -> str:
+  """Return the exact allowed Host header; default to api-staging.usepeso.com."""
+  if "STAGING_API_HOST" not in os.environ:
+    return _DEFAULT_STAGING_API_HOST
+  raw = os.environ["STAGING_API_HOST"]
+  if (
+    not raw
+    or len(raw) > 253
+    or not _STAGING_API_HOST_PATTERN.fullmatch(raw)
+    or raw.endswith(".onrender.com")
+  ):
+    raise RuntimeError("STAGING_API_HOST must be a bare lowercase DNS hostname.")
+  return raw
 
 
 def create_staging_api() -> ASGIApp:
@@ -83,6 +99,7 @@ def _guard(app: ASGIApp, settings: Settings, *, health_only: bool = False) -> AS
   if intake not in {"true", "false"} or settings.analysis_intake_enabled != (intake == "true"):
     raise RuntimeError("Staging requires ANALYSIS_INTAKE_ENABLED=true or false matching the loaded settings.")
 
+  api_host = _resolve_staging_api_host()
   issuer = os.getenv("PESO_STAGING_ACCESS_ISSUER", "")
   audience = os.getenv("PESO_STAGING_ACCESS_AUDIENCE", "")
   owner_email = os.getenv("PESO_STAGING_ACCESS_OWNER_EMAIL", "")
@@ -147,7 +164,7 @@ def _guard(app: ASGIApp, settings: Settings, *, health_only: bool = False) -> AS
     # Cloudflare answers the configured browser preflight at the edge. Do not
     # exempt anonymous OPTIONS (or any product path) at the origin.
     if (
-      headers.getlist("host") != [_STAGING_API_HOST]
+      headers.getlist("host") != [api_host]
       or len(tokens) != 1
       or not 1 <= len(tokens[0]) <= 8192
       or not await run_in_threadpool(authorized, tokens[0])

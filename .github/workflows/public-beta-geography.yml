@@ -28,7 +28,7 @@ jobs:
         id: geography_refresh
         env:
           PESO_GEO_DATABASE_URL: ${{ secrets.PESO_GEO_DATABASE_URL }}
-        run: python scripts/refresh_us_ip_dataset.py --apply --manifest artifacts/us-ip-refresh/manifest.json
+        run: python scripts/refresh_us_ip_dataset.py --environment production --apply --manifest artifacts/us-ip-refresh/manifest.json
       - name: Retain sanitized refresh identity and outcome evidence
         if: ${{ always() && !cancelled() && (steps.geography_refresh.outcome == 'success' || steps.geography_refresh.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

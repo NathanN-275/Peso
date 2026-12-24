@@ -73,11 +73,17 @@ def read(path):
     return json.loads(data, object_pairs_hook=unique)
 
 
+DEFAULT_STAGING_API_URL = "https://api-staging.usepeso.com"
+HOST_PATTERN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
 # This candidate has no reviewed Git commit or installed recovery image.
 # Do not turn an old artifact SHA or an untrusted receipt into a release pin.
 REVIEWED_REHEARSAL_SHA = None
 # Independently reviewed (source_sha, deploy_id) of the suspended recovery API.
 REVIEWED_API_RECOVERY = None
+# Optional Option A overrides for a separate isolated health-only rehearsal API.
+# Leave both None when validating the default staging API binding.
+REVIEWED_REHEARSAL_API_HOST = None
+REVIEWED_REHEARSAL_API_SERVICE_ID = None
 
 # All staging API deployment sources through 2026-12-23 lack the staging module.
 # An unlisted SHA still requires independent artifact and configuration review.
@@ -98,14 +104,28 @@ def check(plan, receipt, *, now, held=None, running=None):
     p = read(CONFIG / "public-beta-owner-preferences.json")
     old = read(CONFIG / "combined-web-release-binding.json")
     ref = b["supabase_url"].removeprefix("https://").removesuffix(".supabase.co")
+    rehearsal = type(plan) is dict and "scope" in plan
     require(b["status"] == "private-config-verified" and r["status"] == "accepted"
             and matches(ref, r"[a-z]{20}") and ref != p["supabase_project_ref"]
             and p["monthly_budget_usd"] == STOP_AT and b["site_origin"] == "https://staging.usepeso.com"
-            and b["api_url"] == "https://api-staging.usepeso.com" and b["site_name"] == "peso-staging-web"
+            and b["api_url"] == DEFAULT_STAGING_API_URL and b["site_name"] == "peso-staging-web"
             and b["site_id"] != old["site_id"] and b["api_service_id"] != b["worker_service_id"]
             and all(b[k] == r[k] and b[k] not in (old["api_service_id"], old["worker_service_id"])
                     for k in ("api_service_id", "worker_service_id")), "Conflicting staging bindings.")
-    rehearsal = type(plan) is dict and "scope" in plan
+    expected_api_url = b["api_url"]
+    expected_service_ids = {"api": b["api_service_id"], "worker": b["worker_service_id"]}
+    if rehearsal and REVIEWED_REHEARSAL_API_HOST is not None:
+        require(matches(REVIEWED_REHEARSAL_API_HOST, HOST_PATTERN)
+                and len(REVIEWED_REHEARSAL_API_HOST) <= 253
+                and not REVIEWED_REHEARSAL_API_HOST.endswith(".onrender.com"),
+                "Invalid Option A rehearsal API host pin.")
+        expected_api_url = f"https://{REVIEWED_REHEARSAL_API_HOST}"
+    if rehearsal and REVIEWED_REHEARSAL_API_SERVICE_ID is not None:
+        require(matches(REVIEWED_REHEARSAL_API_SERVICE_ID, r"srv-[a-z0-9]{20}")
+                and REVIEWED_REHEARSAL_API_SERVICE_ID not in (
+                    old["api_service_id"], old["worker_service_id"], b["worker_service_id"]),
+                "Invalid Option A rehearsal API service pin.")
+        expected_service_ids["api"] = REVIEWED_REHEARSAL_API_SERVICE_ID
     fields(plan, "source_sha window rollback" + (" scope" if rehearsal else ""))
     if rehearsal:
         require(plan["scope"] == "api-only", "Explicit API-only plan required.")
@@ -150,7 +170,7 @@ def check(plan, receipt, *, now, held=None, running=None):
     web = receipt["web"]
     fields(web, "site_id origin deploy_id")
     require(web["site_id"] == b["site_id"] and web["origin"] == b["site_origin"]
-            and receipt["api_origin"] == b["api_url"], "Staging web/API identity mismatch.")
+            and receipt["api_origin"] == expected_api_url, "Staging web/API identity mismatch.")
     # This compute window never publishes a web artifact. A later approved web window is separate.
     require(web["deploy_id"] == HOLDING, "Holding deploy changed.")
     services = receipt["services"]
@@ -198,7 +218,7 @@ def check(plan, receipt, *, now, held=None, running=None):
                     "Replacement rollback deployment lacks verified baseline lineage.")
         if s["deploy_id"] == base["deploy_id"]:
             require(s["source_sha"] == base["source_sha"], "A retained deployment cannot change source.")
-        require(s["service_id"] == b[role + "_service_id"] and s["database_url"] == b["supabase_url"]
+        require(s["service_id"] == expected_service_ids[role] and s["database_url"] == b["supabase_url"]
                 and s["credential_project_ref"] == ref and s["auto_deploy"] is False,
                 "Service, project, credential scope or deploy mode mismatch.")
         if not participates:
