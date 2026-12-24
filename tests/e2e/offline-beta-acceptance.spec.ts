@@ -118,7 +118,7 @@ test('split-origin export download sends exact origin Referer under strict-origi
         'Cache-Control': 'private, no-store',
         'Content-Disposition': 'attachment; filename="barbell.mp4"',
       },
-      body: Buffer.from('offline-fixture'),
+      body: 'offline-fixture',
     });
   });
 
