@@ -3,7 +3,15 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from public_beta_budget_policy import ChargeSample, evaluate, undelivered_milestones
+from public_beta_budget_policy import (
+    ChargeSample,
+    INTAKE_STOP_AT,
+    OverheadCost,
+    STOP_AT,
+    check_monitor_freshness,
+    evaluate,
+    undelivered_milestones,
+)
 
 
 NOW = datetime(2026, 9, 23, 20, 0, tzinfo=timezone.utc)
@@ -16,8 +24,13 @@ def samples(actual="0.00", projected="0.00", month="2026-09"):
 
 class BudgetPolicyTests(unittest.TestCase):
     def test_exact_projected_stop_preserves_separate_actual_alerts(self):
+        self.assertEqual(INTAKE_STOP_AT, Decimal("45.00"))
+        self.assertEqual(STOP_AT, Decimal("50.00"))
+        below = samples("0.00", "0.00")
+        below[0] = replace(below[0], actual_usd=Decimal("14.99"), projected_usd=Decimal("44.99"))
+        self.assertFalse(evaluate(below, now=NOW).stop_new_uploads)
         readings = samples("0.00", "0.00")
-        readings[0] = replace(readings[0], actual_usd=Decimal("14.99"), projected_usd=Decimal("50.00"))
+        readings[0] = replace(readings[0], actual_usd=Decimal("14.99"), projected_usd=Decimal("45.00"))
         decision = evaluate(readings, now=NOW)
         self.assertTrue(decision.stop_new_uploads)
         self.assertEqual(decision.reached_milestones, ())
@@ -58,6 +71,39 @@ class BudgetPolicyTests(unittest.TestCase):
                               projected_usd=Decimal("20.00"))
         decision = evaluate(readings, now=october)
         self.assertEqual(undelivered_milestones(decision, {("2026-09", 15)}), (15,))
+
+    def test_overhead_costs_are_included_and_validated(self):
+        overhead = [
+            OverheadCost("cloudflare", Decimal("1.00"), Decimal("2.00")),
+            OverheadCost("domain", Decimal("1.25"), Decimal("1.25")),
+            OverheadCost("email", Decimal("0.00"), Decimal("0.50")),
+            OverheadCost("tax_buffer", Decimal("2.00"), Decimal("3.00")),
+        ]
+        decision = evaluate(samples("10.00", "12.50"), overhead=overhead, now=NOW)
+        self.assertEqual(decision.actual_usd, Decimal("34.25"))
+        self.assertEqual(decision.projected_usd, Decimal("44.25"))
+        self.assertFalse(decision.stop_new_uploads)
+
+        stopping = evaluate(samples("10.00", "12.75"), overhead=overhead, now=NOW)
+        self.assertEqual(stopping.projected_usd, Decimal("45.00"))
+        self.assertTrue(stopping.stop_new_uploads)
+
+        for invalid in (
+            [OverheadCost("unknown_vendor", Decimal("1.00"), Decimal("1.00"))],
+            [OverheadCost("domain", Decimal("1.00"), Decimal("1.00")),
+             OverheadCost("domain", Decimal("1.00"), Decimal("1.00"))],
+            [OverheadCost("tax_buffer", Decimal("3.00"), Decimal("2.00"))],
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                evaluate(samples(), overhead=invalid, now=NOW)
+
+    def test_monitor_freshness_dead_mans_switch(self):
+        self.assertEqual(check_monitor_freshness(NOW - timedelta(hours=1), now=NOW)[0], True)
+        self.assertEqual(check_monitor_freshness(NOW - timedelta(hours=2), now=NOW)[0], True)
+        self.assertEqual(check_monitor_freshness(NOW - timedelta(hours=2, seconds=1), now=NOW)[0], False)
+        self.assertEqual(check_monitor_freshness(NOW + timedelta(seconds=31), now=NOW)[0], False)
+        self.assertEqual(check_monitor_freshness(None, now=NOW), (False, None))
+        self.assertEqual(check_monitor_freshness(NOW.replace(tzinfo=None), now=NOW), (False, None))
 
 
 if __name__ == "__main__":

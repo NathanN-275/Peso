@@ -13,9 +13,39 @@ import re
 
 
 PROVIDERS = frozenset({"render", "supabase", "netlify"})
+OVERHEAD_ITEMS = frozenset({"cloudflare", "domain", "email", "tax_buffer"})
 MILESTONES = (15, 25, 35, 50)
+INTAKE_STOP_AT = Decimal("45.00")
 STOP_AT = Decimal("50.00")
 MAX_SAMPLE_AGE_SECONDS = 24 * 60 * 60
+MAX_MONITOR_GAP_SECONDS = 2 * 60 * 60
+
+
+@dataclass(frozen=True)
+class OverheadCost:
+    item: str
+    actual_usd: Decimal
+    projected_usd: Decimal
+
+
+def check_monitor_freshness(
+    last_run_at: datetime | None,
+    *,
+    now: datetime | None = None,
+    max_gap_seconds: int = MAX_MONITOR_GAP_SECONDS,
+) -> tuple[bool, float | None]:
+    """Fail closed if the monitor itself missed runs or lacks a valid timestamp."""
+    if max_gap_seconds <= 0:
+        raise ValueError("Monitor gap threshold must be positive.")
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("The evaluation time must include a timezone.")
+    if last_run_at is None or last_run_at.tzinfo is None or last_run_at.utcoffset() is None:
+        return False, None
+    age = (now - last_run_at).total_seconds()
+    if age < -30 or age > max_gap_seconds:
+        return False, age
+    return True, age
 
 
 @dataclass(frozen=True)
@@ -48,7 +78,12 @@ def _dollars(value: object) -> Decimal:
     return amount
 
 
-def evaluate(samples: list[ChargeSample], *, now: datetime | None = None) -> BudgetDecision:
+def evaluate(
+    samples: list[ChargeSample],
+    *,
+    overhead: list[OverheadCost] | None = None,
+    now: datetime | None = None,
+) -> BudgetDecision:
     """Require one current, calendar-aligned sample for every cost provider."""
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None or now.utcoffset() is None:
@@ -74,12 +109,23 @@ def evaluate(samples: list[ChargeSample], *, now: datetime | None = None) -> Bud
             raise ValueError("A provider projection cannot omit charges already incurred.")
         actual += actual_charge
         projected += projected_charge
+    seen_overhead: set[str] = set()
+    for cost in overhead or ():
+        if cost.item not in OVERHEAD_ITEMS or cost.item in seen_overhead:
+            raise ValueError("Overhead cost item must be unique and allowlisted.")
+        seen_overhead.add(cost.item)
+        actual_cost = _dollars(cost.actual_usd)
+        projected_cost = _dollars(cost.projected_usd)
+        if projected_cost < actual_cost:
+            raise ValueError("An overhead projection cannot omit charges already incurred.")
+        actual += actual_cost
+        projected += projected_cost
     return BudgetDecision(
         month=month,
         actual_usd=actual,
         projected_usd=projected,
         reached_milestones=tuple(value for value in MILESTONES if actual >= value),
-        stop_new_uploads=projected >= STOP_AT,
+        stop_new_uploads=projected >= INTAKE_STOP_AT,
     )
 
 

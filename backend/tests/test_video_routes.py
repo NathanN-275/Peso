@@ -1269,6 +1269,18 @@ class VideoRoutesTest(unittest.TestCase):
     avatar_storage = MagicMock()
     archive_storage = MagicMock()
     admin_client = MagicMock()
+    events: list[str] = []
+    def rpc(name, params):
+      events.append(f"rpc:{name}")
+      self.assertEqual(name, "begin_private_media_owner_deletion")
+      self.assertEqual(params, {"p_user_id": USER_ID})
+      res = MagicMock()
+      res.execute.return_value.data = [{"deleting_at": "2026-12-24T01:00:00+00:00", "replayed": False}]
+      return res
+    admin_client.rpc.side_effect = rpc
+    video_storage.delete_storage_prefix.side_effect = lambda _p: events.append("delete:videos")
+    avatar_storage.delete_storage_prefix.side_effect = lambda _p: events.append("delete:profile-avatars")
+    archive_storage.delete_storage_prefix.side_effect = lambda _p: events.append("delete:saved-lift-exports")
 
     with (
       patch("app.routes.videos.VideoRepository", return_value=repository),
@@ -1277,6 +1289,7 @@ class VideoRoutesTest(unittest.TestCase):
     ):
       response = delete_account(USER_ID)
 
+    self.assertEqual(events[0], "rpc:begin_private_media_owner_deletion")
     video_storage.delete_storage_paths.assert_called_once()
     deleted_paths = video_storage.delete_storage_paths.call_args.args[0]
     self.assertIn(f"{USER_ID}/uploads/{VIDEO_ID}.mov", deleted_paths)
@@ -1290,23 +1303,89 @@ class VideoRoutesTest(unittest.TestCase):
     admin_client.table.return_value.delete.return_value.eq.assert_called_once_with("id", USER_ID)
     admin_client.auth.admin.delete_user.assert_called_once_with(USER_ID)
     self.assertTrue(response.deleted)
+    self.assertEqual(response.status, "completed")
+    self.assertTrue(response.auth_deleted)
+    self.assertEqual(response.pending_buckets, [])
 
-  def test_delete_account_storage_failure_preserves_identity_for_retry(self) -> None:
+  def test_delete_account_fence_failure_blocks_all_storage_and_identity_mutation(self) -> None:
     repository = MagicMock()
-    repository.list_user_videos.return_value = []
     storage = MagicMock()
-    storage.delete_storage_prefix.side_effect = RuntimeError('storage unavailable')
     admin_client = MagicMock()
+    admin_client.rpc.return_value.execute.side_effect = RuntimeError("db unavailable")
     with (
-      patch('app.routes.videos.VideoRepository', return_value=repository),
-      patch('app.routes.videos.StorageService', return_value=storage),
-      patch('app.routes.videos.get_supabase_admin_client', return_value=admin_client),
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", return_value=storage),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
       self.assertRaises(HTTPException) as raised,
     ):
       delete_account(USER_ID)
-    self.assertEqual(raised.exception.status_code, 500)
+    self.assertEqual(raised.exception.status_code, 503)
+    storage.delete_storage_prefix.assert_not_called()
     admin_client.table.assert_not_called()
     admin_client.auth.admin.delete_user.assert_not_called()
+
+  def test_delete_account_storage_failure_returns_202_pending_reconciliation(self) -> None:
+    repository = MagicMock()
+    repository.list_user_videos.return_value = []
+    video_storage = MagicMock()
+    video_storage.delete_storage_prefix.side_effect = RuntimeError("videos unavailable")
+    avatar_storage = MagicMock()
+    archive_storage = MagicMock()
+    archive_storage.delete_storage_prefix.side_effect = RuntimeError("archives unavailable")
+    admin_client = MagicMock()
+    admin_client.rpc.return_value.execute.return_value.data = [
+      {"deleting_at": "2026-12-24T01:00:00+00:00", "replayed": True}
+    ]
+    with (
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", side_effect=[video_storage, avatar_storage, archive_storage]),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
+      self.assertLogs("app.routes.videos", level="WARNING") as logs,
+    ):
+      response = delete_account(USER_ID)
+    self.assertEqual(response.status_code, 202)
+    import json
+    body = json.loads(response.body)
+    self.assertFalse(body["deleted"])
+    self.assertEqual(body["status"], "pending_orphan_reconciliation")
+    self.assertTrue(body["replayed"])
+    self.assertEqual(body["pending_buckets"], ["videos", "saved-lift-exports"])
+    self.assertFalse(body["auth_deleted"])
+    avatar_storage.delete_storage_prefix.assert_called_once_with(f"{USER_ID}/")
+    admin_client.table.assert_not_called()
+    admin_client.auth.admin.delete_user.assert_not_called()
+    self.assertTrue(any("event=account_deletion_pending_orphan_reconciliation" in line for line in logs.output))
+
+  def test_delete_account_treats_auth_404_as_idempotent_and_other_auth_errors_as_503(self) -> None:
+    repository = MagicMock()
+    repository.list_user_videos.return_value = []
+    storage = MagicMock()
+    admin_client = MagicMock()
+    admin_client.rpc.return_value.execute.return_value.data = [
+      {"deleting_at": "2026-12-24T01:00:00+00:00", "replayed": True}
+    ]
+    not_found = RuntimeError("User not found")
+    setattr(not_found, "status", 404)
+    admin_client.auth.admin.delete_user.side_effect = not_found
+    with (
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", return_value=storage),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
+    ):
+      response = delete_account(USER_ID)
+    self.assertTrue(response.deleted)
+    self.assertEqual(response.status, "completed")
+    self.assertTrue(response.auth_deleted)
+
+    admin_client.auth.admin.delete_user.side_effect = RuntimeError("auth gateway down")
+    with (
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", return_value=storage),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
+      self.assertRaises(HTTPException) as raised,
+    ):
+      delete_account(USER_ID)
+    self.assertEqual(raised.exception.status_code, 503)
 
   def test_private_mode_legacy_playback_route_refuses_to_open_storage(self) -> None:
     with (

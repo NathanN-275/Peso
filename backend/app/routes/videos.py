@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..analysis.modular_lifts.catalog import (
@@ -326,6 +327,11 @@ class QualityPreflightResponse(BaseModel):
 
 class AccountDeleteResponse(BaseModel):
   deleted: bool
+  status: Literal["completed", "pending_orphan_reconciliation"] = "completed"
+  fenced_at: str | None = None
+  replayed: bool = False
+  pending_buckets: list[str] = Field(default_factory=list)
+  auth_deleted: bool = False
 
 
 def _authorize_cleanup(cleanup_token: str | None) -> None:
@@ -771,23 +777,6 @@ def _video_storage_paths(video: dict) -> list[str]:
   ]
 
 
-def _delete_account_storage(user_id: str, repository: VideoRepository) -> None:
-  storage = StorageService()
-  owned_paths: list[str] = []
-
-  for video in repository.list_user_videos(user_id):
-    owned_paths.extend(
-      path for path in _video_storage_paths(video) if _path_belongs_to_user(path, user_id)
-    )
-    owned_paths.extend(storage.list_storage_prefix(f"{user_id}/exports/{video['id']}-"))
-
-  storage.delete_storage_paths(owned_paths)
-  # Include abandoned reservations and objects whose video rows were removed
-  # before storage deletion completed. The slash preserves the owner boundary.
-  storage.delete_storage_prefix(f"{user_id}/")
-  StorageService(bucket="profile-avatars").delete_storage_prefix(f"{user_id}/")
-
-
 def _delete_video_assets(storage: StorageService, video: dict, user_id: str) -> None:
   video_id = str(video["id"])
   paths = [path for path in dict.fromkeys(_video_storage_paths(video)) if path]
@@ -886,26 +875,135 @@ def register_video(
   )
 
 
-@router.delete("/account", response_model=AccountDeleteResponse)
+def _begin_owner_deletion_fence(client, user_id: str) -> tuple[str, bool]:
+  try:
+    result = client.rpc("begin_private_media_owner_deletion", {"p_user_id": user_id}).execute()
+    rows = result.data
+  except Exception as error:
+    logger.warning("Unable to commit owner deletion fence event=account_deletion_fence_failed user_id=%s", user_id)
+    raise HTTPException(
+      status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+      detail="Unable to start account deletion safely. Please try again.",
+    ) from error
+  if (
+    not isinstance(rows, list)
+    or len(rows) != 1
+    or not isinstance(rows[0], dict)
+    or not isinstance(rows[0].get("deleting_at"), str)
+    or not rows[0]["deleting_at"]
+    or type(rows[0].get("replayed")) is not bool
+  ):
+    logger.warning("Malformed owner deletion fence response event=account_deletion_fence_invalid user_id=%s", user_id)
+    raise HTTPException(
+      status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+      detail="Unable to start account deletion safely. Please try again.",
+    )
+  return rows[0]["deleting_at"], rows[0]["replayed"]
+
+
+def _is_auth_user_not_found(error: Exception) -> bool:
+  status_code = getattr(error, "status", None) or getattr(error, "status_code", None)
+  if status_code == 404:
+    return True
+  code = str(getattr(error, "code", "") or "").lower()
+  if code in {"user_not_found", "not_found"}:
+    return True
+  message = str(error).lower()
+  return "user not found" in message or "not found" in message
+
+
+def _delete_account_video_storage(user_id: str, repository: VideoRepository, storage: StorageService) -> None:
+  owned_paths: list[str] = []
+
+  for video in repository.list_user_videos(user_id):
+    owned_paths.extend(
+      path for path in _video_storage_paths(video) if _path_belongs_to_user(path, user_id)
+    )
+    owned_paths.extend(storage.list_storage_prefix(f"{user_id}/exports/{video['id']}-"))
+
+  storage.delete_storage_paths(owned_paths)
+  # Include abandoned reservations and objects whose video rows were removed
+  # before storage deletion completed. The slash preserves the owner boundary.
+  storage.delete_storage_prefix(f"{user_id}/")
+
+
+@router.delete(
+  "/account",
+  response_model=AccountDeleteResponse,
+  responses={202: {"model": AccountDeleteResponse}},
+)
 def delete_account(
   user_id: str = Depends(get_current_user_id),
-) -> AccountDeleteResponse:
+):
   repository = VideoRepository()
   client = get_supabase_admin_client()
 
+  # Commit the permanent owner deletion fence before any Storage, DB, or Auth
+  # mutation so no new media grants or URLs can ever be issued during cleanup.
+  fenced_at, replayed = _begin_owner_deletion_fence(client, user_id)
+
+  pending_buckets: list[str] = []
+  video_bucket = get_settings().video_bucket
   try:
-    _delete_account_storage(user_id, repository)
-    StorageService(bucket=ARCHIVE_BUCKET).delete_storage_prefix(f"{user_id}/")
+    video_storage = StorageService()
+    _delete_account_video_storage(user_id, repository, video_storage)
+  except Exception:
+    logger.warning("Account storage cleanup pending event=account_deletion_storage_pending user_id=%s bucket=%s", user_id, video_bucket)
+    pending_buckets.append(video_bucket)
+
+  for bucket_name in ("profile-avatars", ARCHIVE_BUCKET):
+    try:
+      StorageService(bucket=bucket_name).delete_storage_prefix(f"{user_id}/")
+    except Exception:
+      logger.warning("Account storage cleanup pending event=account_deletion_storage_pending user_id=%s bucket=%s", user_id, bucket_name)
+      pending_buckets.append(bucket_name)
+
+  if pending_buckets:
+    logger.warning(
+      "Account deletion fenced with pending storage reconciliation event=account_deletion_pending_orphan_reconciliation user_id=%s fenced_at=%s replayed=%s pending_buckets=%s",
+      user_id,
+      fenced_at,
+      replayed,
+      ",".join(pending_buckets),
+    )
+    payload = AccountDeleteResponse(
+      deleted=False,
+      status="pending_orphan_reconciliation",
+      fenced_at=fenced_at,
+      replayed=replayed,
+      pending_buckets=pending_buckets,
+      auth_deleted=False,
+    )
+    return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=payload.model_dump())
+
+  try:
     client.table("profiles").delete().eq("id", user_id).execute()
-    client.auth.admin.delete_user(user_id)
   except Exception as error:
-    logger.exception("Unable to delete account user_id=%s", user_id)
+    logger.warning("Unable to remove profile row after storage cleanup event=account_deletion_finalize_pending user_id=%s step=profiles", user_id)
     raise HTTPException(
-      status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-      detail="Unable to delete account. Please try again.",
+      status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+      detail="Account access is disabled, but profile cleanup is incomplete. Please try again.",
     ) from error
 
-  return AccountDeleteResponse(deleted=True)
+  try:
+    client.auth.admin.delete_user(user_id)
+  except Exception as error:
+    if not _is_auth_user_not_found(error):
+      logger.warning("Unable to remove Auth user after profile cleanup event=account_deletion_finalize_pending user_id=%s step=auth", user_id)
+      raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Account access is disabled, but identity removal is incomplete. Please try again.",
+      ) from error
+    logger.info("Auth user already absent during deletion retry event=account_deletion_auth_already_absent user_id=%s", user_id)
+
+  return AccountDeleteResponse(
+    deleted=True,
+    status="completed",
+    fenced_at=fenced_at,
+    replayed=replayed,
+    pending_buckets=[],
+    auth_deleted=True,
+  )
 
 
 @router.get("/videos/storage-usage", response_model=StorageUsageResponse)
