@@ -66,7 +66,7 @@ test('production product API Blueprint pins exact production envVars with all ga
     ANALYSIS_PROFILE_MODE: { value: 'legacy' },
     ANALYSIS_TRACE_ENABLED: { value: 'false' },
   });
-  assert.deepEqual(env.INTAKE_STOP_PROJECTED_MONTHLY_USD, { value: '50' });
+  assert.deepEqual(env.INTAKE_STOP_PROJECTED_MONTHLY_USD, { value: '45' });
   assert.ok(!('PESO_MVP_USER' in env));
 });
 
