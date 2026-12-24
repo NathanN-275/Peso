@@ -110,7 +110,12 @@ def _guard(app: ASGIApp, settings: Settings, *, health_only: bool = False) -> AS
         options={"require": ["iss", "aud", "exp", "iat", "nbf", "sub", "email", "type"],
                  "enforce_minimum_key_length": True},
       )
-      return claims["type"] == "app" and bool(claims["sub"]) and claims["email"] == owner_email
+      return (
+        claims["type"] == "app"
+        and bool(claims["sub"])
+        and isinstance(claims["email"], str)
+        and claims["email"].casefold() == owner_email.casefold()
+      )
     except (jwt.PyJWTError, ValueError, TypeError, OSError):
       # Do not expose the token, claims or provider errors.
       return False

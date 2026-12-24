@@ -218,6 +218,17 @@ class TestHealthOnlyRehearsal(StagingFixture):
       self.assertNotIn("sensitive", failed.text)
       self.assertEqual(failed.headers["Cache-Control"], "no-store")
 
+  def test_owner_email_match_is_case_insensitive_and_requires_string(self):
+    with self.client() as client, patch.object(staging_origin, "check_queue_readiness"):
+      mixed = client.get("/health/ready", headers=self.access_headers(email=OWNER.upper()))
+      self.assertEqual(mixed.status_code, 200)
+      self.assertEqual(mixed.json(), {"status": "ready"})
+      for bad_email in (None, 123, [OWNER]):
+        with self.subTest(bad_email=bad_email):
+          rejected = client.get("/health/ready", headers=self.access_headers(email=bad_email))
+          self.assertEqual(rejected.status_code, 403)
+          self.assertEqual(rejected.headers["Cache-Control"], "no-store")
+
   def test_flags_are_mandatory_and_must_match(self):
     for key in ("ANALYSIS_INTAKE_ENABLED", "PRIVATE_MEDIA_ENABLED", "UPLOAD_RESERVATIONS_ENABLED"):
       for value in (None, "true", "0", ""):
