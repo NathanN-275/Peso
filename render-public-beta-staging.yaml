@@ -38,7 +38,7 @@ services:
       - key: BUDGET_SHUTDOWN_TOKEN
         sync: false
       - key: INTAKE_STOP_PROJECTED_MONTHLY_USD
-        value: "50"
+        value: "45"
       - key: SAVED_VIDEO_STORAGE_TTL_HOURS
         value: "72"
       - key: VIDEO_BUCKET
@@ -87,7 +87,7 @@ services:
       - key: BUDGET_SHUTDOWN_TOKEN
         sync: false
       - key: INTAKE_STOP_PROJECTED_MONTHLY_USD
-        value: "50"
+        value: "45"
       - key: SAVED_VIDEO_STORAGE_TTL_HOURS
         value: "72"
       - key: VIDEO_BUCKET

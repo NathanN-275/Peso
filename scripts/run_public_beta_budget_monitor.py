@@ -22,7 +22,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
-from public_beta_budget_policy import ChargeSample, evaluate
+from public_beta_budget_policy import (
+    ChargeSample,
+    OVERHEAD_ITEMS,
+    OverheadCost,
+    check_monitor_freshness,
+    evaluate,
+)
 
 
 # Matches backend/app/services/config.py SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
@@ -37,8 +43,11 @@ SERVICE_KEY_BY_ENVIRONMENT = {
 }
 USAGE = (
     "Usage: python scripts/run_public_beta_budget_monitor.py "
-    "[--environment {production,staging}] [--dry-run] | --check-email-delivery"
+    "[--environment {production,staging}] [--dry-run] | --check-email-delivery | "
+    "[--environment {production,staging}] --check-freshness"
 )
+OVERHEAD_SECRET_NAME = "PESO_OVERHEAD_COSTS_JSON"
+LAST_RUN_ENV_NAME = "PESO_BUDGET_LAST_RUN_AT"
 SECRET_NAMES = {
     "render": "PESO_RENDER_BILLING_JSON",
     "supabase": "PESO_SUPABASE_BILLING_JSON",
@@ -174,7 +183,7 @@ def gmail_sender(address: str, app_password: str, *, environment: str = "product
             f"{prefix}Peso budget: ${threshold} actual spending reached in {month}",
             f"Combined actual spending: ${decision.actual_usd:.2f}\n"
             f"Projected calendar-month spending: ${decision.projected_usd:.2f}\n"
-            "New uploads stop automatically when projected spending reaches $50.\n",
+            "New uploads stop automatically when projected spending reaches $45 (hard monthly cap $50).\n",
         )
 
     return send
@@ -196,18 +205,37 @@ def _check_email_delivery(address: str, app_password: str) -> int:
     return 0
 
 
-def _evaluate_entries(entries: dict[str, str], *, now: datetime):
+def parse_overhead(raw: str) -> list[OverheadCost]:
+    """Parse optional non-core monthly costs (cloudflare, domain, email, tax_buffer)."""
+    if not raw or not raw.strip():
+        return []
+    if len(raw) > 16384:
+        raise ValueError("Overhead cost entry too large.")
+    data = json.loads(raw, object_pairs_hook=_unique_fields,
+                      parse_float=_number_token, parse_int=_number_token)
+    if not isinstance(data, dict) or not set(data) <= OVERHEAD_ITEMS:
+        raise ValueError("Overhead cost entry contains unexpected items.")
+    items: list[OverheadCost] = []
+    for name, entry in data.items():
+        if not isinstance(entry, dict) or set(entry) != {"actual_usd", "projected_usd"}:
+            raise ValueError("Each overhead item must include actual_usd and projected_usd.")
+        items.append(OverheadCost(name, _billing_amount(entry["actual_usd"]), _billing_amount(entry["projected_usd"])))
+    return items
+
+
+def _evaluate_entries(entries: dict[str, str], *, now: datetime, overhead_raw: str = ""):
     return evaluate(
         [parse_provider(provider, entries.get(provider, "")) for provider in SECRET_NAMES],
+        overhead=parse_overhead(overhead_raw),
         now=now,
     )
 
 
-def _dry_run(entries: dict[str, str], *, now: datetime | None = None) -> int:
+def _dry_run(entries: dict[str, str], *, overhead_raw: str = "", now: datetime | None = None) -> int:
     """Validate billing snapshots offline; exit 0 on valid parse, 1 on bad data."""
     now = now or datetime.now(timezone.utc)
     try:
-        decision = _evaluate_entries(entries, now=now)
+        decision = _evaluate_entries(entries, now=now, overhead_raw=overhead_raw)
     except (ValueError, TypeError, KeyError, RecursionError, DecimalException):
         missing = [name for provider, name in SECRET_NAMES.items() if not entries.get(provider, "").strip()]
         error_summary = (
@@ -244,11 +272,12 @@ def process(
     rpc: Callable[[str, dict[str, object]], object],
     send: Callable[[int, str, object], None],
     *,
+    overhead_raw: str = "",
     now: datetime | None = None,
 ) -> tuple[str, tuple[int, ...]]:
     now = now or datetime.now(timezone.utc)
     try:
-        decision = _evaluate_entries(entries, now=now)
+        decision = _evaluate_entries(entries, now=now, overhead_raw=overhead_raw)
     except (ValueError, TypeError, KeyError, RecursionError, DecimalException):
         rpc("disable_video_upload_admission", {})
         return "paused_missing_cost_data", ()
@@ -291,7 +320,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
         raise ValueError(USAGE)
     seen_flags: set[str] = set()
     for token in args:
-        if token in ("--dry-run", "--check-email-delivery"):
+        if token in ("--dry-run", "--check-email-delivery", "--check-freshness"):
             flag = token
         elif token == "--environment" or token.startswith("--environment="):
             flag = "--environment"
@@ -308,6 +337,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-email-delivery", action="store_true")
+    mode.add_argument("--check-freshness", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--environment",
@@ -320,9 +350,38 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
             raise ValueError(USAGE)
         return ("check-email-delivery", "production")
     environment = parsed.environment or "production"
+    if parsed.check_freshness:
+        return ("check-freshness", environment)
     if parsed.dry_run:
         return ("dry-run", environment)
     return ("live", environment)
+
+
+def _check_freshness(environment: str, last_run_raw: str, *, now: datetime | None = None) -> int:
+    now = now or datetime.now(timezone.utc)
+    parsed_last_run: datetime | None = None
+    if last_run_raw and last_run_raw.strip():
+        try:
+            parsed_last_run = datetime.fromisoformat(last_run_raw.strip().replace("Z", "+00:00"))
+        except ValueError:
+            parsed_last_run = None
+    fresh, age = check_monitor_freshness(parsed_last_run, now=now)
+    if fresh:
+        print(json.dumps({"mode": "check-freshness", "environment": environment, "fresh": True, "age_seconds": int(age or 0)}))
+        return 0
+    service_key = os.getenv(SERVICE_KEY_BY_ENVIRONMENT[environment], "")
+    shutdown_called = False
+    if service_key.strip():
+        SupabaseBudgetRpc(service_key, environment=environment)("disable_video_upload_admission", {})
+        shutdown_called = True
+    print(json.dumps({
+        "mode": "check-freshness",
+        "environment": environment,
+        "fresh": False,
+        "age_seconds": int(age) if age is not None else None,
+        "shutdown_called": shutdown_called,
+    }))
+    return 1
 
 
 def main(argv: Sequence[str] = ()) -> int:
@@ -333,7 +392,10 @@ def main(argv: Sequence[str] = ()) -> int:
         return 2
     if mode == "dry-run":
         entries = {provider: os.getenv(name, "") for provider, name in SECRET_NAMES.items()}
-        return _dry_run(entries)
+        overhead_raw = os.getenv(OVERHEAD_SECRET_NAME, "")
+        return _dry_run(entries, overhead_raw=overhead_raw)
+    if mode == "check-freshness":
+        return _check_freshness(environment, os.getenv(LAST_RUN_ENV_NAME, ""))
     address = os.getenv("PESO_BUDGET_EMAIL_ADDRESS", "")
     password = os.getenv("PESO_BUDGET_GMAIL_APP_PASSWORD", "")
     if mode == "check-email-delivery":
@@ -348,9 +410,11 @@ def main(argv: Sequence[str] = ()) -> int:
             rpc("disable_video_upload_admission", {})
             raise RuntimeError("The budget alert sender is unavailable.")
         entries = {provider: os.getenv(name, "") for provider, name in SECRET_NAMES.items()}
+        overhead_raw = os.getenv(OVERHEAD_SECRET_NAME, "")
         result, delivered = process(
             entries, rpc,
             gmail_sender(address, password, environment=environment),
+            overhead_raw=overhead_raw,
         )
     except Exception:
         print("Budget monitor failed; verify intake state and private workflow configuration.", file=sys.stderr)

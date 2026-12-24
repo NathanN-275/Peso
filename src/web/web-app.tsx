@@ -36,6 +36,7 @@ import { issueBrowserPrivateDownload } from '../../lib/privateVideoPlayback';
 import { parseWebAuthRedirect } from '../../lib/auth-redirect';
 import {
   createSavedLiftExport,
+  deleteAccount,
   discardAnalyzedVideo,
   deleteSavedLifts,
   getSavedLiftExport,
@@ -1752,11 +1753,17 @@ function ProfileScreen() {
 
 function SettingsScreen() {
   const navigate = useNavigate();
-  const { signOut } = useAuth();
+  const { session, signOut } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmationText, setDeleteConfirmationText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
+  const deleteConfirmed = deleteConfirmationText.trim() === 'DELETE';
   const handleSignOut = async () => {
-    if (signingOut) return;
+    if (signingOut || deletingAccount) return;
     setSigningOut(true);
     setLogoutError(null);
     try {
@@ -1766,12 +1773,36 @@ function SettingsScreen() {
       setLogoutError('Unable to complete sign out. Check your connection and try again.');
     } finally { setSigningOut(false); }
   };
+  const handleDeleteAccount = async () => {
+    if (deletingAccount || !deleteConfirmed || !session?.access_token) return;
+    setDeletingAccount(true);
+    setDeleteError(null);
+    setDeleteNotice(null);
+    try {
+      const result = await deleteAccount(session.access_token);
+      if (result.status === 'pending_orphan_reconciliation' || !result.deleted) {
+        const bucketList = result.pending_buckets?.length ? ` (${result.pending_buckets.join(', ')})` : '';
+        setDeleteNotice(`Your account is locked and queued for final cleanup${bucketList}. Retry deletion later or email support@usepeso.com.`);
+        return;
+      }
+      try {
+        await signOut();
+      } catch {
+        // Account deletion already succeeded; proceed to login so stale UI clears.
+      }
+      navigate('/login', { replace: true });
+    } catch {
+      setDeleteError('Unable to finish deleting your account right now. Please try again or email support@usepeso.com.');
+    } finally { setDeletingAccount(false); }
+  };
   return (
     <PageScroll>
       <View style={styles.settingsPage}>
         <Text accessibilityRole="header" selectable style={styles.pageHeading}>Settings</Text>
         <Text selectable style={styles.pageSubheading}>Legal links, support, and session controls for your Peso beta account.</Text>
         {logoutError && <Text accessibilityRole="alert" style={styles.formError}>{logoutError}</Text>}
+        {deleteError && <Text accessibilityRole="alert" style={styles.formError}>{deleteError}</Text>}
+        {deleteNotice && <Text accessibilityLiveRegion="polite" style={styles.settingDescription}>{deleteNotice}</Text>}
         <View style={styles.settingsCard}>
           <WebPressable accessibilityRole="link" href="/privacy" style={styles.settingsLink}><Text style={styles.settingTitle}>Privacy Policy</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
           <WebPressable accessibilityRole="link" href="/terms" style={styles.settingsLink}><Text style={styles.settingTitle}>Terms of Use</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
@@ -1782,7 +1813,34 @@ function SettingsScreen() {
             </View>
             <Text style={styles.liftArrow}>›</Text>
           </WebPressable>
-          <Pressable accessibilityRole="button" disabled={signingOut} accessibilityState={{ disabled: signingOut, busy: signingOut }} onPress={() => void handleSignOut()} style={styles.settingsLink}><Text style={[styles.settingTitle, { color: colors.red }]}>{signingOut ? 'Signing out…' : 'Sign out'}</Text><Text style={styles.liftArrow}>›</Text></Pressable>
+          <Pressable accessibilityRole="button" disabled={signingOut || deletingAccount} accessibilityState={{ disabled: signingOut || deletingAccount, busy: signingOut }} onPress={() => void handleSignOut()} style={styles.settingsLink}><Text style={[styles.settingTitle, { color: colors.red }]}>{signingOut ? 'Signing out…' : 'Sign out'}</Text><Text style={styles.liftArrow}>›</Text></Pressable>
+          <Pressable accessibilityRole="button" disabled={deletingAccount || signingOut} accessibilityState={{ disabled: deletingAccount || signingOut, expanded: showDeleteConfirm }} onPress={() => { if (!deletingAccount) { setShowDeleteConfirm((open) => !open); setDeleteError(null); } }} style={styles.settingsLink}>
+            <View style={styles.settingCopy}>
+              <Text style={[styles.settingTitle, { color: colors.red }]}>Delete account</Text>
+              <Text style={styles.settingDescription}>Permanently locks access and removes your Peso data.</Text>
+            </View>
+            <Text style={styles.liftArrow}>{showDeleteConfirm ? '▾' : '›'}</Text>
+          </Pressable>
+          {showDeleteConfirm && (
+            <View style={{ gap: 10, paddingTop: 6 }}>
+              <Text selectable style={styles.settingDescription}>Type DELETE to permanently delete your account. If any file cleanup is delayed, access stays locked and you can retry or contact support.</Text>
+              <TextInput
+                accessibilityLabel="Type DELETE to confirm account deletion"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                editable={!deletingAccount}
+                onChangeText={setDeleteConfirmationText}
+                placeholder="DELETE"
+                placeholderTextColor={colors.textMuted}
+                value={deleteConfirmationText}
+                style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: colors.textPrimary }}
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <ActionButton label={deletingAccount ? 'Deleting…' : 'Confirm delete'} disabled={!deleteConfirmed || deletingAccount || !session?.access_token} onPress={() => void handleDeleteAccount()} />
+                <ActionButton label="Cancel" variant="secondary" disabled={deletingAccount} onPress={() => { setShowDeleteConfirm(false); setDeleteConfirmationText(''); setDeleteError(null); }} />
+              </View>
+            </View>
+          )}
         </View>
       </View>
     </PageScroll>

@@ -890,8 +890,17 @@ export async function deleteSavedLifts(liftIds: string[], accessToken: string) {
   });
 }
 
+export type AccountDeleteResult = {
+  deleted: boolean;
+  status?: 'completed' | 'pending_orphan_reconciliation';
+  fenced_at?: string | null;
+  replayed?: boolean;
+  pending_buckets?: string[];
+  auth_deleted?: boolean;
+};
+
 export async function deleteAccount(accessToken: string) {
-  return requestJson<{ deleted: boolean }>('/account', accessToken, {
+  return requestJson<AccountDeleteResult>('/account', accessToken, {
     method: 'DELETE',
   });
 }

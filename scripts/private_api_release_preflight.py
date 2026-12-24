@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "peso.private-api-release.v3"
 BLUEPRINT = "render-public-beta.yaml"
 # One private Render service (pserv), with upload reservations off.
-REVIEWED_BLUEPRINT_SHA256 = "f250513664b157014181431006d102d1e39832735c0b610dc4dca99936f8cd04"
+REVIEWED_BLUEPRINT_SHA256 = "ba2609cef854027938d489dc5ee87c25822cff3b32ed7ca774a305fee6bc9428"
 ARTIFACTS = ("Dockerfile.mvp", BLUEPRINT, "config/web-mvp-migrations.json")
 CONTROLS = {
   "api_ready": True,

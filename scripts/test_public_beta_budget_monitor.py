@@ -14,6 +14,7 @@ from run_public_beta_budget_monitor import (
     SupabaseBudgetRpc,
     gmail_sender,
     main,
+    parse_overhead,
     parse_provider,
     process,
 )
@@ -69,9 +70,9 @@ class MonitorTests(unittest.TestCase):
                       "1230e-3","12.300e-1","100e-4","-0.000","0e-400","1","1.23"):
             with self.subTest(token=token):
                 self.assertEqual(self.run_charge_tokens(token,token), ("measured", []))
-        near, calls = self.run_charge_tokens("0.000","49.9900")
+        near, calls = self.run_charge_tokens("0.000","44.9900")
         self.assertEqual((near,calls), ("measured",[]))
-        at, calls = self.run_charge_tokens("0.000","50.000")
+        at, calls = self.run_charge_tokens("0.000","45.000")
         self.assertEqual((at,calls), ("paused_projected_budget",[("disable_video_upload_admission",{})]))
 
     def test_nonzero_subcent_is_never_rounded_and_quoted_cents_keep_existing_scale_rule(self):
@@ -235,6 +236,7 @@ class MonitorTests(unittest.TestCase):
                     "PESO_RENDER_BILLING_JSON": entry("1.00", "2.00"),
                     "PESO_SUPABASE_BILLING_JSON": entry("1.00", "2.00"),
                     "PESO_NETLIFY_BILLING_JSON": entry("1.00", "2.00"),
+                    "PESO_OVERHEAD_COSTS_JSON": "",
                 }
                 with (
                     patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]),
@@ -287,7 +289,7 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 output = StringIO()
                 with (
-                    patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]) as getenv,
+                    patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, default="": settings.get(key, default)) as getenv,
                     patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
                     patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
                     patch("run_public_beta_budget_monitor.datetime") as mock_dt,
@@ -296,7 +298,7 @@ class MonitorTests(unittest.TestCase):
                     mock_dt.now.return_value = NOW
                     mock_dt.fromisoformat.side_effect = datetime.fromisoformat
                     self.assertEqual(main(argv), 0)
-                self.assertEqual([call.args[0] for call in getenv.call_args_list], list(settings))
+                self.assertEqual([call.args[0] for call in getenv.call_args_list], [*settings, "PESO_OVERHEAD_COSTS_JSON"])
                 rpc.assert_not_called()
                 smtp_ssl.assert_not_called()
                 self.assertEqual(json.loads(output.getvalue())["mode"], "dry-run")
@@ -306,6 +308,7 @@ class MonitorTests(unittest.TestCase):
             "PESO_RENDER_BILLING_JSON": entry("4.00", "12.00"),
             "PESO_SUPABASE_BILLING_JSON": entry("3.50", "10.00"),
             "PESO_NETLIFY_BILLING_JSON": entry("1.25", "5.50"),
+            "PESO_OVERHEAD_COSTS_JSON": "",
         }
         output = StringIO()
         with (
@@ -340,6 +343,7 @@ class MonitorTests(unittest.TestCase):
             "PESO_RENDER_BILLING_JSON": entry("20.00", "25.00"),
             "PESO_SUPABASE_BILLING_JSON": entry("10.00", "15.00"),
             "PESO_NETLIFY_BILLING_JSON": entry("5.00", "10.00"),
+            "PESO_OVERHEAD_COSTS_JSON": "",
         }
         output = StringIO()
         with (
@@ -401,7 +405,7 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(case=label):
                 output = StringIO()
                 with (
-                    patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, _: settings[key]) as getenv,
+                    patch("run_public_beta_budget_monitor.os.getenv", side_effect=lambda key, default="": settings.get(key, default)) as getenv,
                     patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
                     patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp_ssl,
                     patch("run_public_beta_budget_monitor.datetime") as mock_dt,
@@ -411,7 +415,7 @@ class MonitorTests(unittest.TestCase):
                     mock_dt.fromisoformat.side_effect = datetime.fromisoformat
                     self.assertEqual(main(["--dry-run"]), 1)
 
-                self.assertEqual([call.args[0] for call in getenv.call_args_list], list(settings))
+                self.assertEqual([call.args[0] for call in getenv.call_args_list], [*settings, "PESO_OVERHEAD_COSTS_JSON"])
                 rpc.assert_not_called()
                 smtp_ssl.assert_not_called()
                 raw_out = output.getvalue()
@@ -432,17 +436,17 @@ class MonitorTests(unittest.TestCase):
     def test_combined_projection_stops_before_first_alert_and_never_auto_reopens(self):
         rpc = FakeRpc()
         entries = {"render": entry("5.00", "10.00"), "supabase": entry("5.00", "15.00"),
-                   "netlify": entry("4.99", "24.99")}
+                   "netlify": entry("4.99", "19.99")}
 
         def measure():
             return process(entries, rpc, lambda *_: self.fail("Actual spend is below $15"), now=NOW)
 
         self.assertEqual(measure(), ("measured", ()))
         self.assertEqual(rpc.calls, [])
-        entries["netlify"] = entry("4.99", "25.00")
+        entries["netlify"] = entry("4.99", "20.00")
         self.assertEqual(measure(), ("paused_projected_budget", ()))
         self.assertEqual(rpc.calls, [("disable_video_upload_admission", {})])
-        entries["netlify"] = entry("4.99", "24.99")
+        entries["netlify"] = entry("4.99", "19.99")
         self.assertEqual(measure(), ("measured", ()))
         self.assertEqual(rpc.calls, [("disable_video_upload_admission", {})])
 
@@ -571,6 +575,60 @@ class MonitorTests(unittest.TestCase):
         }), patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc):
             self.assertEqual(main(), 1)
         self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+
+    def test_overhead_costs_trigger_stop_and_reject_bad_items(self):
+        rpc = FakeRpc()
+        entries = {"render": entry("10.00", "45.00"), "supabase": entry(), "netlify": entry()}
+        overhead = json.dumps({"cloudflare": {"actual_usd": "1.00", "projected_usd": "2.00"},
+                               "tax_buffer": {"actual_usd": "2.00", "projected_usd": "3.00"}})
+        state, delivered = process(entries, rpc, lambda *_: None, overhead_raw=overhead, now=NOW)
+        self.assertEqual(state, "paused_projected_budget")
+        self.assertEqual(delivered, ())
+        self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+
+        for bad in (
+            '{"other": {"actual_usd": "1.00", "projected_usd": "1.00"}}',
+            '{"domain": {"actual_usd": "-1.00", "projected_usd": "1.00"}}',
+            '{"email": {"actual_usd": "1.00"}}',
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_overhead(bad)
+
+    def test_check_freshness_fails_closed_when_stale_or_missing(self):
+        rpc = FakeRpc()
+        output = StringIO()
+        with patch.dict(os.environ, {
+            "PESO_BUDGET_LAST_RUN_AT": (NOW - timedelta(hours=3)).isoformat(),
+            "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "test-staging-key",
+        }), patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc), patch(
+            "run_public_beta_budget_monitor.datetime"
+        ) as mock_dt, redirect_stdout(output):
+            mock_dt.now.return_value = NOW
+            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+            self.assertEqual(main(["--environment", "staging", "--check-freshness"]), 1)
+        self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+        self.assertEqual(json.loads(output.getvalue())["shutdown_called"], True)
+
+        fresh_out = StringIO()
+        with patch.dict(os.environ, {
+            "PESO_BUDGET_LAST_RUN_AT": (NOW - timedelta(minutes=30)).isoformat(),
+        }), patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc_cls, patch(
+            "run_public_beta_budget_monitor.datetime"
+        ) as mock_dt, redirect_stdout(fresh_out):
+            mock_dt.now.return_value = NOW
+            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+            self.assertEqual(main(["--environment", "staging", "--check-freshness"]), 0)
+        rpc_cls.assert_not_called()
+        self.assertEqual(json.loads(fresh_out.getvalue())["fresh"], True)
+
+    def test_staging_budget_workflow_targets_staging_environment(self):
+        from pathlib import Path
+        wf = Path(__file__).resolve().parent.parent / ".github/workflows/public-beta-budget-staging.yml"
+        text = wf.read_text()
+        self.assertIn("PESO_STAGING_BUDGET_MONITOR_ENABLED == 'true'", text)
+        self.assertIn("PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY", text)
+        self.assertIn("--environment staging", text)
+        self.assertIn("PESO_OVERHEAD_COSTS_JSON", text)
 
 
 if __name__ == "__main__":
