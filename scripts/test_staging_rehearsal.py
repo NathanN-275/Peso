@@ -154,3 +154,31 @@ class Rehearsal(unittest.TestCase):
             self.active["observed_utc"] = f"2032-04-01T12:{minute}:00Z"
             with self.subTest(minute=minute), self.assertRaises(ValueError):
                 self.verify(self.restored)
+
+    def test_option_a_isolated_host_and_service_pins(self):
+        alt_host = "api-staging-rehearsal.usepeso.com"
+        alt_service = "srv-" + "z" * 20
+        with patch.object(api_only, "REVIEWED_REHEARSAL_API_HOST", alt_host), \
+             patch.object(api_only, "REVIEWED_REHEARSAL_API_SERVICE_ID", alt_service):
+            # Default receipts still fail when Option A pins are set.
+            with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                self.verify(self.held)
+            held = deepcopy(self.held)
+            active = deepcopy(self.active)
+            restored = deepcopy(self.restored)
+            for item in (held, active, restored):
+                item["api_origin"] = f"https://{alt_host}"
+                item["services"]["api"]["service_id"] = alt_service
+            self.assertEqual(check(self.plan, held, now=NOW)["scope"], "api-only")
+            self.assertEqual(check(self.plan, active, now=NOW, held=held)["receipt_phase"], "running")
+            self.assertEqual(check(self.plan, restored, now=NOW, held=held, running=active)["receipt_phase"], "restored")
+        for bad_host in ("*.usepeso.com", "https://api-staging.usepeso.com", "foo.onrender.com", "localhost"):
+            with self.subTest(bad_host=bad_host), \
+                 patch.object(api_only, "REVIEWED_REHEARSAL_API_HOST", bad_host), \
+                 self.assertRaisesRegex(ValueError, "host pin"):
+                self.verify(self.held)
+        for bad_srv in ("bad-id", self.held["services"]["worker"]["service_id"]):
+            with self.subTest(bad_srv=bad_srv), \
+                 patch.object(api_only, "REVIEWED_REHEARSAL_API_SERVICE_ID", bad_srv), \
+                 self.assertRaisesRegex(ValueError, "service pin"):
+                self.verify(self.held)
