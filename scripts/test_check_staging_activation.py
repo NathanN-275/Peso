@@ -21,14 +21,17 @@ def fixture():
                    proofs=dict.fromkeys(PROOFS, True), runtime=None)
     for role, token in (("api", "a"), ("worker", "b")):
         baseline = dict(source_sha="c"*40, deploy_id="dep-"+token*20)
-        plan["rollback"][role] = baseline
+        plan["rollback"][role] = dict(baseline, pre_deploy_command="")
         receipt["services"][role] = dict(baseline, service_id=binding[role+"_service_id"],
             database_url=binding["supabase_url"], credential_project_ref=binding["supabase_url"].split("/")[2].split(".")[0],
-            auto_deploy=False, state="suspended",
+            auto_deploy=False, state="suspended", pre_deploy_command="",
             docker_command=("python -m uvicorn app.staging_origin:create_staging_api --factory "
                             "--host 0.0.0.0 --port 10000 --no-proxy-headers" if role == "api"
                             else "python -m app.jobs.analysis_worker"),
             upload_reservations_enabled=role == "worker", analysis_intake_enabled=False, private_media_enabled=False)
+    receipt["services"]["api"]["health_check_path"] = "/health"
+    plan["rollback"]["api"].update(docker_command=receipt["services"]["api"]["docker_command"],
+                                   health_check_path="/health")
     receipt["budget"] = dict(providers={name: dict(month="2032-04", observed_utc="2032-04-01T11:59:00Z",
             actual_cents=100, projected_cents=500) for name in ("render", "netlify", "supabase")},
         other_monthly_cents=20, reserve_cents=50, incremental_max_cents=60)
@@ -68,6 +71,34 @@ class StagingActivationTests(unittest.TestCase):
                 parent[keys[-1]] = bad
                 self.verify(sample, **kw)
 
+    def test_saved_settings_cannot_substitute_for_rollback_settings(self):
+        for field, value in (("health_check_path", "/health/ready"), ("docker_command", ""),
+                             ("pre_deploy_command", "migrate"), ("pre_deploy_command", None)):
+            plan = deepcopy(self.plan)
+            plan["rollback"]["api"][field] = value
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "rollback command|Rollback pre-deploy"):
+                check(plan, self.held, now=NOW)
+        del self.plan["rollback"]["api"]["health_check_path"]
+        with self.assertRaises(ValueError):
+            self.verify(self.held)
+
+    def test_worker_rollback_cannot_run_a_hook(self):
+        self.plan["rollback"]["worker"]["pre_deploy_command"] = "migrate"
+        with self.assertRaisesRegex(ValueError, "pre-deploy"):
+            self.verify(self.held)
+
+    def test_only_api_has_a_public_liveness_probe(self):
+        for role in ("api", "worker"):
+            sample = deepcopy(self.held)
+            if role == "api":
+                del sample["services"][role]["health_check_path"]
+            else:
+                sample["services"][role]["health_check_path"] = "/health"
+            with self.subTest(role=role), self.assertRaises(ValueError):
+                self.verify(sample)
+        self.blocked_changes(self.held, [("services.api.health_check_path", path)
+                                         for path in (None, "", "/health/ready", "/health/")])
+
     def test_held_needs_no_future_deploy_or_runtime_proof(self):
         result = self.verify(self.held)
         self.assertEqual(result, dict(receipt_phase="held", all_in_bound_usd="16.45", provider_verified=False,
@@ -98,6 +129,7 @@ class StagingActivationTests(unittest.TestCase):
             for role in ("api", "worker"):
                 for key, bad_values in (
                     ("docker_command", ("", "python -m uvicorn app.main:app", None)),
+                    ("pre_deploy_command", ("migrate", " ", None, False)),
                     ("upload_reservations_enabled", (role == "api", int(role == "worker"))),
                     ("analysis_intake_enabled", (True, 0, "false")),
                     ("private_media_enabled", (True, 0, "false")),

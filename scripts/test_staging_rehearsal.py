@@ -10,15 +10,23 @@ class Rehearsal(unittest.TestCase):
         self.plan, self.held = fixture()
         self.plan.update(scope="api-only")
         self.enterContext(patch.object(api_only, "REVIEWED_REHEARSAL_SHA", self.plan["source_sha"]))
+        self.pin_recovery()
         self.held["services"]["api"]["docker_command"] = api_only.REHEARSAL_COMMAND
+        self.plan["rollback"]["api"]["docker_command"] = api_only.REHEARSAL_COMMAND
         self.held["target_sha"] = self.plan["source_sha"]
         self.held["budget"]["reserve_cents"] = 500
         self.held["proofs"].update(owner_mfa_verified=True, accepted_work_preserved=True,
             worker_continuously_suspended=True, no_retained_image_started=True, geo_current=True)
         self.active = running(self.held)
+        self.active["runtime"].update(foreign_origin_denied=True, owner_product_routes_denied=True)
         self.active["services"]["worker"] = deepcopy(self.held["services"]["worker"])
         self.active["observed_utc"] = "2032-04-01T12:04:00Z"
         self.restored = dict(deepcopy(self.held), phase="restored", observed_utc="2032-04-01T12:05:00Z")
+
+    def pin_recovery(self):
+        api = self.plan["rollback"]["api"]
+        self.enterContext(patch.object(api_only, "REVIEWED_API_RECOVERY",
+                                       (api["source_sha"], api["deploy_id"])))
 
     def verify(self, r):
         return check(self.plan, r, now=NOW, held=None if r["phase"]=="held" else self.held,
@@ -36,6 +44,9 @@ class Rehearsal(unittest.TestCase):
                 ("services.worker.state","running"), ("services.worker.deploy_id","dep-"+"9"*20),
                 ("services.worker.source_sha","a"*40), ("services.api.analysis_intake_enabled",True),
                 ("services.api.upload_reservations_enabled",True), ("services.api.private_media_enabled",0),
+                ("services.api.health_check_path", "/health/ready"),
+                ("services.api.pre_deploy_command", "migrate"),
+                ("services.worker.pre_deploy_command", None),
                 ("queue.queued",1), ("queue.all_producers_fenced",False),
                 ("budget.reserve_cents",499), ("budget.other_monthly_cents",2925),
                 *[("proofs."+key,False) for key in r["proofs"]]]:
@@ -60,6 +71,32 @@ class Rehearsal(unittest.TestCase):
             self.verify(running(self.held))
         self.plan.pop("scope")
         with self.assertRaises(ValueError):
+            self.verify(self.held)
+
+    def test_missing_recovery_review_blocks_each_phase(self):
+        with patch.object(api_only, "REVIEWED_API_RECOVERY", None):
+            for receipt in (self.held, self.active, self.restored):
+                with self.subTest(phase=receipt["phase"]), self.assertRaisesRegex(ValueError, "recovery pin"):
+                    self.verify(receipt)
+
+    def test_plan_and_receipt_cannot_select_an_unreviewed_recovery(self):
+        for field, value in (("source_sha", "95b2a90f7b2a4a7a50c03fc07c946194272cc5b6"),
+                             ("deploy_id", "dep-" + "7" * 20)):
+            plan, held = deepcopy(self.plan), deepcopy(self.held)
+            plan["rollback"]["api"][field] = held["services"]["api"][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "recovery pin"):
+                check(plan, held, now=NOW)
+
+    def test_product_rollback_is_incompatible_with_health_only(self):
+        self.plan["rollback"]["api"]["docker_command"] = api_only.COMMANDS["api"]
+        with self.assertRaisesRegex(ValueError, "rollback command"):
+            self.verify(self.held)
+
+    def test_prior_api_without_staging_module(self):
+        old = "b586bbedc45cf0b57568ccbce97059988d71f8b3"
+        self.plan["rollback"]["api"]["source_sha"] = old
+        self.held["services"]["api"]["source_sha"] = old
+        with self.assertRaisesRegex(ValueError, "lacks app.staging_origin"):
             self.verify(self.held)
 
     def test_retained_api_missing_factory(self):
@@ -95,6 +132,7 @@ class Rehearsal(unittest.TestCase):
                 for baseline in (self.plan["rollback"], self.held["services"]):
                     baseline["api"]["source_sha"] = self.plan["source_sha"]
                 self.restored["services"]["api"]["source_sha"] = self.plan["source_sha"]
+                self.pin_recovery()
             with self.subTest(same_source=same_source), self.assertRaisesRegex(ValueError, "cannot prove rollback"):
                 self.verify(self.replacement(self.active["services"]["api"]["deploy_id"]))
 

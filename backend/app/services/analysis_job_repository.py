@@ -5,14 +5,8 @@ from uuid import UUID
 
 from .supabase_client import get_supabase_admin_client
 from .config import get_settings
+from .queue_readiness import ANALYSIS_JOB_COLUMNS, check_queue_readiness
 from .security_logging import redact_sensitive_text
-
-
-ANALYSIS_JOB_COLUMNS = (
-  "id,video_id,status,attempt_count,max_attempts,available_at,lease_owner,"
-  "lease_expires_at,last_error,created_at,updated_at,completed_at,stage,"
-  "stage_started_at,stage_timestamps,last_heartbeat_at,failure_class"
-)
 
 
 class AnalysisJobRepository:
@@ -23,22 +17,10 @@ class AnalysisJobRepository:
 
   def check_readiness(self, *, require_closed_upload_admission: bool = False) -> None:
     """Check queue schema, and the durable upload gate for private startup."""
-    self.client.table("video_deletion_outbox").select("video_id,user_id,storage_paths,archive_paths,export_prefixes,delete_metadata").limit(1).execute()
-    self.client.table("saved_lift_deletion_receipts").select("video_id,user_id,created_at,completed_at").limit(1).execute()
-    (
-      self.client.table("analysis_jobs")
-      .select(ANALYSIS_JOB_COLUMNS)
-      .limit(1)
-      .execute()
+    check_queue_readiness(
+      self.client, uploads_enabled=get_settings().upload_reservations_enabled,
+      require_closed_upload_admission=require_closed_upload_admission, schema_head_only=False,
     )
-    if require_closed_upload_admission or get_settings().upload_reservations_enabled:
-      self.client.table("upload_reservations").select("id,state,validation_owner,cleanup_confirmed_at").limit(1).execute()
-      admission = self.client.table("upload_admission_control").select("id,enabled").eq("id", 1).single().execute()
-      if require_closed_upload_admission:
-        row = admission.data
-        if (not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] != 1
-            or row.get("enabled") is not False):
-          raise RuntimeError("Private API requires the durable upload admission gate to be closed.")
 
   def enqueue(self, video_id: str, *, allow_completed: bool = False) -> dict[str, Any]:
     settings = get_settings()

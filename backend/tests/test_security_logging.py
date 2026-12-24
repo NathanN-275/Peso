@@ -20,6 +20,7 @@ class SecurityLoggingTest(unittest.TestCase):
       "Cookie: peso_media=synthetic-folded\r\n\tother=synthetic-continuation\r\n"
       "x-PeSo-MeDiA-gRaNt: synthetic-grant with spaces\r\n"
       "Authorization: Basic synthetic-basic\r\n"
+      "Cf-Access-Jwt-Assertion: synthetic-truncated-jwt-header\r\n"
       "status=403 job=test-job"
     )
     redacted = redact_sensitive_text(value)
@@ -32,6 +33,7 @@ class SecurityLoggingTest(unittest.TestCase):
       "Cookie": 'peso_media=synthetic-cookie; quoted="synthetic-quoted"',
       "Set-Cookie": ["peso_media=synthetic-first; Path=/", "other=synthetic-second"],
       "X-Peso-Media-Grant": "synthetic-grant",
+      "Cf-Access-Jwt-Assertion": "synthetic-truncated-cf-jwt",
       "Authorization": "Bearer synthetic-authorization",
       "Proxy-Authorization": "Basic synthetic-proxy",
       "status": 403,

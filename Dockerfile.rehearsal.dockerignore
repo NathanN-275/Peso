@@ -1,0 +1,16 @@
+**
+!Dockerfile.rehearsal
+!backend/
+backend/**
+!backend/requirements-rehearsal.txt
+!backend/app/
+backend/app/**
+!backend/app/__init__.py
+!backend/app/staging_origin.py
+!backend/app/services/
+backend/app/services/**
+!backend/app/services/__init__.py
+!backend/app/services/config.py
+!backend/app/services/queue_readiness.py
+!backend/app/services/security_logging.py
+!backend/app/services/supabase_client.py

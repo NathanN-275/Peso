@@ -5,13 +5,17 @@ import os
 import re
 
 import jwt
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import _product_api as product
-from .services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
+from .services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT, Settings, get_settings
+from .services.queue_readiness import check_queue_readiness
+from .services.security_logging import configure_security_logging
+from .services.supabase_client import get_supabase_admin_client
 
 _STAGING_API_HOST = "api-staging.usepeso.com"
 _STAGING_WEB_ORIGIN = "https://staging.usepeso.com"
@@ -21,7 +25,47 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 def create_staging_api() -> ASGIApp:
   """Guard the normal product routes without altering legacy or production apps."""
-  settings = product.settings
+  # The health-only image deliberately excludes the product application.
+  from . import _product_api as product
+  return _guard(product.app, product.settings)
+
+
+def create_staging_rehearsal() -> ASGIApp:
+  """Health-only staging check. Never dispatch to product endpoints."""
+  configure_security_logging()
+  settings = get_settings()
+  for key, flag in (
+    ("UPLOAD_RESERVATIONS_ENABLED", settings.upload_reservations_enabled),
+    ("ANALYSIS_INTAKE_ENABLED", settings.analysis_intake_enabled),
+    ("PRIVATE_MEDIA_ENABLED", settings.private_media_enabled),
+  ):
+    if os.getenv(key) != "false" or flag is not False:
+      raise RuntimeError("Staging rehearsal requires explicit closed flags.")
+
+  probe = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
+  probe.add_middleware(CORSMiddleware, allow_origins=[_STAGING_WEB_ORIGIN],
+                       allow_credentials=True, allow_methods=["GET"])
+
+  @probe.get("/health")
+  def health():
+    return JSONResponse({"status": "ok"}, headers=_NO_STORE)
+
+  @probe.get("/health/ready")
+  def ready():
+    try:
+      check_queue_readiness(
+        get_supabase_admin_client(), uploads_enabled=settings.upload_reservations_enabled,
+        require_closed_upload_admission=True, schema_head_only=True,
+      )
+    except Exception:
+      # Never emit database errors, row contents or credentials.
+      return JSONResponse({"detail": "Not ready."}, status_code=503, headers=_NO_STORE)
+    return JSONResponse({"status": "ready"}, headers=_NO_STORE)
+
+  return _guard(probe, settings, health_only=True)
+
+
+def _guard(app: ASGIApp, settings: Settings, *, health_only: bool = False) -> ASGIApp:
   if (
     os.getenv("PESO_DEPLOYMENT_ENVIRONMENT") != "student"
     or settings.supabase_url != SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["student"]
@@ -66,14 +110,19 @@ def create_staging_api() -> ASGIApp:
         options={"require": ["iss", "aud", "exp", "iat", "nbf", "sub", "email", "type"],
                  "enforce_minimum_key_length": True},
       )
-      return claims["type"] == "app" and bool(claims["sub"]) and claims["email"] == owner_email
+      return (
+        claims["type"] == "app"
+        and bool(claims["sub"])
+        and isinstance(claims["email"], str)
+        and claims["email"].casefold() == owner_email.casefold()
+      )
     except (jwt.PyJWTError, ValueError, TypeError, OSError):
       # Do not expose the token, claims or provider errors.
       return False
 
   async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
     if scope["type"] == "lifespan":
-      await product.app(scope, receive, send)
+      await app(scope, receive, send)
       return
     if scope["type"] == "websocket":
       await send({"type": "websocket.close", "code": 1008})
@@ -85,6 +134,14 @@ def create_staging_api() -> ASGIApp:
     # product app's credentialed CORS response before an upload can start.
     if scope["method"] == "GET" and scope["path"] == "/health" and "origin" not in headers:
       await JSONResponse({"status": "ok"}, headers=_NO_STORE)(scope, receive, send)
+      return
+    # CORS alone only affects which responses a browser can read. Reject
+    # unexpected browser origins before dispatching a rehearsal database probe.
+    if health_only and (
+      scope["method"] != "GET" or scope["path"] not in {"/health", "/health/ready"}
+      or headers.getlist("origin") not in ([], [_STAGING_WEB_ORIGIN])
+    ):
+      await JSONResponse({"detail": "Unavailable."}, status_code=403, headers=_NO_STORE)(scope, receive, send)
       return
     tokens = headers.getlist(_ACCESS_HEADER)
     # Cloudflare answers the configured browser preflight at the edge. Do not
@@ -98,6 +155,6 @@ def create_staging_api() -> ASGIApp:
       await JSONResponse({"detail": "Staging access required."}, status_code=403,
                          headers=_NO_STORE)(scope, receive, send)
       return
-    await product.app(scope, receive, send)
+    await app(scope, receive, send)
 
   return guarded

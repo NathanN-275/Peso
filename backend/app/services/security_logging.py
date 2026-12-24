@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 
 
-_CREDENTIAL_HEADER = r"(?:authorization|proxy-authorization|cookie|set-cookie|x-peso-media-grant)"
+_CREDENTIAL_HEADER = r"(?:authorization|proxy-authorization|cookie|set-cookie|x-peso-media-grant|cf-access-jwt-assertion)"
 _QUOTED_VALUE = r'''(?:b)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')'''
 _CREDENTIAL_FIELD = re.compile(
   rf'''(?i)((?<![\w-])(?:(?:b)?["']?{_CREDENTIAL_HEADER}["']?\s*[:=]\s*|(?:b)?["']{_CREDENTIAL_HEADER}["']\s*,\s*))'''

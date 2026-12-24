@@ -9,7 +9,79 @@ scope. The public/private-media flags in the tracked web binding remain off.
 Do not apply production migrations, repoint production credentials, swap the web
 deploy, enable public registration or change the holding site to make this pass.
 
-## Before asking for a window
+## Health-only API rehearsal
+
+Use a separate window with `"scope": "api-only"` for this rehearsal. The
+default two-service procedure below remains for a separately approved pair.
+The API-only plan is disabled until a reviewed full commit is independently
+pinned in `REVIEWED_REHEARSAL_SHA`. Separately record the verified recovery
+API's original `(source_sha, deploy_id)` tuple in `REVIEWED_API_RECOVERY`
+only after checking its image identity, retained availability, isolated startup
+and effective rollback settings. Both pins start unset. Matching plan and
+receipt values alone cannot establish either pin. A replacement deployment
+must still prove lineage to that original ID. Keep the worker suspended
+with its original deployment, source, settings and
+command throughout. Verify the API command below in all three observations.
+
+```text
+python -m uvicorn app.staging_origin:create_staging_rehearsal --factory --host 0.0.0.0 --port 10000 --no-proxy-headers
+```
+
+Keep the closed flags in the service table. The factory mounts only two GET
+paths. Platform liveness at /health without Origin is intentionally shallow.
+Check owner access and negative cases against /health/ready. Readiness checks
+schema with HEAD and reads only the admission switch. No product requests,
+worker startup or site publication belong in this window.
+
+The API-only running receipt also requires two runtime observations.
+For `foreign_origin_denied`, confirm that a foreign browser Origin on
+GET /health/ready is denied. For `owner_product_routes_denied`, use an
+owner-authenticated GET /openapi.json and require the rehearsal guard's
+403 response. Do not send mutation requests, uploads or user record queries.
+
+### Isolated rehearsal build
+
+Use `python -IB scripts/check_rehearsal_package.py` with the backend Python
+to boot from only the seven application files in `Dockerfile.rehearsal`.
+The package omits product routes, worker code, analysis models and the job
+repository. The read-only query helper is shared with the normal repository.
+Synthetic owner and wrong-owner tokens exercise the real guard. An in-memory
+transport verifies four schema HEAD requests and one GET of the admission row.
+An open gate must yield 503 while liveness continues to return 200.
+
+CI uses `python3 -IB scripts/check_rehearsal_package.py --context` to write
+a compressed tar archive to standard output. Only the seven application
+files, requirements, Dockerfile and ignore rules enter the build. CI passes
+the archive to Docker on standard input. Missing or linked inputs fail
+before any archive bytes are written.
+
+The proposed CI steps build without pushing, check the image user, working
+directory and command, run the smoke test with Docker networking disabled,
+and scan the image. Require an actual passing image run before considering
+this artifact for recovery. The local source test cannot prove the Linux
+dependencies, registry retention, image identity or effective provider settings.
+
+The shared configuration still requires a staging service key and cleanup
+token. The SDK credential can have broader permissions than the read-only
+probe uses. Verify isolation independently. Never include secrets in the build
+context, verification logs or receipts. The existing Render Blueprint still
+targets the product image. This recipe does not alter or resume that service.
+
+For each receipt include five additional literal true proofs backed by
+independent evidence. Record `owner_mfa_verified`, `accepted_work_preserved`,
+`worker_continuously_suspended`, `no_retained_image_started` and `geo_current`.
+Reserve at least 500 cents inside the strict monthly limit. Do not resume the
+old deployment at 3fde3b4a. It lacks the staging factory. A compatible recovery
+artifact and a provider procedure that keeps the old build stopped are required.
+The checker cannot establish those facts from the SHA alone.
+
+For both scopes, record Render’s effective `serviceDetails.healthCheckPath`
+in `services.api.health_check_path` at every phase. Read it from the service
+independently of the Blueprint. If it differs from `/health`, hold activation
+and review the configuration change separately. An anonymous platform probe
+of `/health/ready` receives 403. Keep that route owner-only.
+
+## Before asking for a two-service window
 
 1. Independently establish the target reviewed full source SHA for the dedicated
    staging pair. A branch name, last successful deploy, or a health-only factory
@@ -75,6 +147,15 @@ summary and uses the system UTC clock. It never fetches a resource.
   `duration_minutes`, `ceiling_cents`); `rollback` with `holding_deploy` and
   `api` / `worker` retained `source_sha` and `deploy_id`. Use the actual
   independently reviewed targets, **not** values copied out of a later receipt.
+  For both rollback targets, record `pre_deploy_command` from the actual
+  target deployment. Use an empty string only after verifying no hook is set.
+  Check current service settings independently in each phase. A hook could
+  change data before the API or worker starts. For `rollback.api`, also verify
+  the target’s `docker_command` for the selected scope and `health_check_path`
+  of `/health`. Unknown settings block activation. [Render rollback behavior](https://render.com/docs/rollbacks)
+  makes the target configuration relevant even if the saved service was edited.
+  Verify the target image independently includes the selected factory. An
+  unrecognized source alone cannot establish compatibility.
 - **Readback**: `phase`, `observed_utc`, independently selected `target_sha`
   and `window`, `web` (site ID, origin, deploy ID), `api_origin`, both
   `services` (ID, project URL and credential-project reference, auto-deploy
@@ -98,6 +179,9 @@ summary and uses the system UTC clock. It never fetches a resource.
 
 ### Required service settings in all three phases
 
+For API-only windows substitute the rehearsal command above for the API
+command in this table. The product command applies only to a paired window.
+
 Read the effective settings independently for each service. A blank API
 override blocks the held check. Never copy expected values into a receipt
 without a provider readback. An old image may lack the staging factory.
@@ -105,6 +189,8 @@ Resolve that risk before resuming either service.
 
 | Field | API | Worker |
 | --- | --- | --- |
+| `pre_deploy_command` | `""` | `""` |
+| `health_check_path` | `/health` | omit this field |
 | `docker_command` | `python -m uvicorn app.staging_origin:create_staging_api --factory --host 0.0.0.0 --port 10000 --no-proxy-headers` | `python -m app.jobs.analysis_worker` |
 | `upload_reservations_enabled` | false | true |
 | `analysis_intake_enabled` | false | false |
@@ -119,12 +205,15 @@ From repository root:
 ```sh
 python3 -B scripts/check_staging_activation.py WINDOW.json HELD.json
 python3 -B scripts/check_staging_activation.py WINDOW.json RUNNING.json --held HELD.json
-python3 -B scripts/check_staging_activation.py WINDOW.json RESTORED.json --held HELD.json
+python3 -B scripts/check_staging_activation.py WINDOW.json RESTORED.json --held HELD.json --running RUNNING.json
 ```
 
-Keep the original held receipt unmodified in the append-only record with its
-independent provenance. Running requires both actual provider deployment IDs at
-the approved SHA plus authenticated owner access and negative checks, including
+Keep the held and running originals with independent provenance in the
+append-only record. Record observations in strictly increasing UTC seconds.
+For each service that ran, the new deployment must differ from the baseline.
+Restoration rejects either running deployment ID for any service that ran,
+even if both builds used the same source. An API-only worker stays suspended
+on its original ID. Running requires each active service at the approved SHA plus authenticated owner access and negative checks, including
 direct ingress. Restored requires the original retained artifacts,
 auto-deploy off, suspension and original web holding deploy **before** the
 deadline. If rollback creates a new deploy ID, supply the provider's actual
