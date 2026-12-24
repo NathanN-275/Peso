@@ -316,6 +316,7 @@ class UploadReservationRoutesTest(unittest.TestCase):
     repository, supabase = MagicMock(), MagicMock()
     repository.require_owned.return_value = self.reservation()
     bucket = supabase.storage.from_.return_value
+    bucket.remove.return_value = []
 
     with patch("app.routes.upload_reservations.get_settings", return_value=settings), patch(
       "app.routes.upload_reservations.UploadReservationRepository", return_value=repository,
@@ -332,6 +333,7 @@ class UploadReservationRoutesTest(unittest.TestCase):
     repository, supabase = MagicMock(), MagicMock()
     repository.expire_due.return_value = [self.reservation()]
     bucket = supabase.storage.from_.return_value
+    bucket.remove.return_value = []
 
     with patch(
       "app.jobs.upload_reservation_cleanup.UploadReservationRepository", return_value=repository,

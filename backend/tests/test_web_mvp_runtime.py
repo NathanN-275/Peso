@@ -122,6 +122,7 @@ class WebMvpAbsentAzureRuntimeTest(unittest.TestCase):
         bucket.info.return_value = {'size': 12, 'contentType': 'video/mp4'}
         bucket.create_signed_url.return_value = {'signedURL': 'https://synthetic.invalid/private-video'}
         bucket.list.return_value = []
+        bucket.remove.return_value = []
         path = '33333333-3333-3333-3333-333333333333/source/11111111-1111-1111-1111-111111111111.mp4'
         with patch('app.services.storage_service.get_supabase_admin_client', return_value=client):
           storage = _get_upload_storage(settings)

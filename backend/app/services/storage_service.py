@@ -34,6 +34,75 @@ FFPROBE_ERROR_LOG_LIMIT = 500
 logger = logging.getLogger(__name__)
 
 
+def _is_http_error_status(value: Any) -> bool:
+  if isinstance(value, bool):
+    return False
+  if isinstance(value, int):
+    return value >= 400
+  if isinstance(value, str) and value.isdigit():
+    return int(value) >= 400
+  return False
+
+
+def _remove_item_has_error(item: Any) -> bool:
+  if not isinstance(item, dict):
+    return False
+  for key in ("error", "errors", "Errors", "Code"):
+    if item.get(key):
+      return True
+  return _is_http_error_status(item.get("statusCode"))
+
+
+def _validate_remove_response(bucket: str, response: Any, requested_paths: list[str]) -> None:
+  """Validate a Supabase Storage remove() response and fail closed on object errors."""
+  if response is None:
+    return
+
+  failed_count = 0
+  invalid_payload = False
+
+  if isinstance(response, dict):
+    errors_value = response.get("Errors")
+    if errors_value is None:
+      errors_value = response.get("errors")
+    if isinstance(errors_value, list):
+      failed_count = len(errors_value)
+    elif errors_value:
+      failed_count = 1
+    elif response.get("error") or response.get("Code") or _is_http_error_status(response.get("statusCode")):
+      failed_count = 1
+    elif isinstance(response.get("data"), list):
+      failed_count = sum(1 for item in response["data"] if _remove_item_has_error(item))
+    elif isinstance(response.get("Deleted"), list):
+      failed_count = 0
+    elif errors_value is None and "error" not in response and "Errors" not in response and "errors" not in response:
+      invalid_payload = True
+  elif isinstance(response, list):
+    failed_count = sum(1 for item in response if _remove_item_has_error(item))
+  else:
+    invalid_payload = True
+
+  if invalid_payload:
+    logger.warning(
+      "Storage deletion returned unexpected payload event=storage_delete_invalid_response bucket=%s requested_count=%d response_type=%s",
+      bucket,
+      len(requested_paths),
+      type(response).__name__,
+    )
+    raise RuntimeError(f"Storage deletion returned an unexpected response in bucket {bucket}.")
+
+  if failed_count > 0:
+    logger.warning(
+      "Storage deletion reported errors event=storage_delete_failed bucket=%s requested_count=%d failed_count=%d",
+      bucket,
+      len(requested_paths),
+      failed_count,
+    )
+    raise RuntimeError(
+      f"Storage deletion failed for {failed_count} of {len(requested_paths)} object(s) in bucket {bucket}."
+    )
+
+
 def _metadata_value(object_info: dict[str, Any], *keys: str) -> Any:
   metadata = object_info.get("metadata")
 
@@ -313,6 +382,10 @@ class StorageService:
     except FileNotFoundError:
       return
 
+  def _remove_paths(self, paths: list[str]) -> None:
+    response = self.client.storage.from_(self.bucket).remove(paths)
+    _validate_remove_response(self.bucket, response, paths)
+
   def delete_storage_path(self, storage_path: str) -> None:
     if not storage_path:
       return
@@ -324,7 +397,7 @@ class StorageService:
       UploadReservationRepository().mark_blob_deleted(storage_path)
       return
 
-    self.client.storage.from_(self.bucket).remove([storage_path])
+    self._remove_paths([storage_path])
 
   def list_storage_objects(self, folder: str = "") -> list[dict[str, Any]]:
     objects: list[dict[str, Any]] = []
@@ -425,7 +498,7 @@ class StorageService:
     paths = self.list_storage_prefix(prefix)
 
     for offset in range(0, len(paths), 100):
-      self.client.storage.from_(self.bucket).remove(paths[offset:offset + 100])
+      self._remove_paths(paths[offset:offset + 100])
 
   def delete_storage_paths(self, storage_paths: list[str]) -> None:
     paths = [path for path in dict.fromkeys(storage_paths) if path]
