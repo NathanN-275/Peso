@@ -66,6 +66,11 @@ jobs:
           test -s scripts/test_private_api_loopback.py
           python -B -m unittest discover -s scripts -p test_private_api_release_preflight.py
           python -IB scripts/test_private_api_loopback.py
+          python -IB scripts/check_rehearsal_package.py
+
+      - name: Verify staging rehearsal and rollback receipts offline
+        working-directory: scripts
+        run: python -B -m unittest test_check_staging_activation test_staging_rehearsal test_rehearsal_package
 
       - name: Verify public beta spending decisions
         run: python -m unittest discover -s scripts -p 'test_public_beta_budget_*.py'
@@ -349,6 +354,24 @@ jobs:
           image-ref: peso-backend:security-check
           format: json
           output: artifacts/container-security/trivy.json
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+      - name: Build and test the isolated staging rehearsal image without publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IB scripts/check_rehearsal_package.py --context > "$RUNNER_TEMP/rehearsal.tar.gz"
+          docker build --pull --platform linux/amd64 --file Dockerfile.rehearsal --tag peso-rehearsal:security-check - < "$RUNNER_TEMP/rehearsal.tar.gz"
+          docker image inspect peso-rehearsal:security-check > artifacts/container-security/rehearsal-image.json
+          ./scripts/verify_rehearsal_image.sh peso-rehearsal:security-check 2>&1 | tee artifacts/container-security/rehearsal-runtime.log
+      - name: Block high and critical staging rehearsal vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.74.0
+          image-ref: peso-rehearsal:security-check
+          format: json
+          output: artifacts/container-security/rehearsal-trivy.json
           exit-code: "1"
           severity: HIGH,CRITICAL
           ignore-unfixed: false

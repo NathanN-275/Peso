@@ -27,7 +27,7 @@ TEST_ENV = {
 }
 
 
-class TestStagingOrigin(unittest.TestCase):
+class StagingFixture(unittest.TestCase):
   def setUp(self):
     self.enterContext(patch.dict(os.environ, TEST_ENV))
     settings = replace(main.settings, backend_env="production", runtime_profile="web-mvp",
@@ -37,6 +37,22 @@ class TestStagingOrigin(unittest.TestCase):
     self.enterContext(patch.object(main, "settings", settings))
     self.db = self.enterContext(patch.object(main, "AnalysisJobRepository"))
 
+  @classmethod
+  def setUpClass(cls):
+    cls.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(cls.signer.public_key(), as_dict=True)
+    cls.jwk = jwt.PyJWK.from_dict({**public_jwk, "kid": "test-key", "alg": "RS256"})
+
+  def access_headers(self, **overrides):
+    now = int(time.time())
+    claims = {"aud": [AUDIENCE], "iss": ISSUER, "iat": now - 2, "nbf": now - 2,
+              "exp": now + 60, "sub": "staging-owner", "email": OWNER, "type": "app",
+              **overrides}
+    return {"Cf-Access-Jwt-Assertion": jwt.encode(
+      claims, self.signer, algorithm="RS256", headers={"kid": "test-key"})}
+
+
+class TestStagingOrigin(StagingFixture):
   def client(self):
     return TestClient(staging_origin.create_staging_api(), base_url=ORIGIN, follow_redirects=False)
 
@@ -55,20 +71,6 @@ class TestStagingOrigin(unittest.TestCase):
           self.assertEqual(result.headers["cache-control"], "no-store")
           self.assertNotIn("Access-Control-Allow-Origin", result.headers)
       self.db.assert_not_called()
-
-  @classmethod
-  def setUpClass(cls):
-    cls.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(cls.signer.public_key(), as_dict=True)
-    cls.jwk = jwt.PyJWK.from_dict({**public_jwk, "kid": "test-key", "alg": "RS256"})
-
-  def access_headers(self, **overrides):
-    now = int(time.time())
-    claims = {"aud": [AUDIENCE], "iss": ISSUER, "iat": now - 2, "nbf": now - 2,
-              "exp": now + 60, "sub": "staging-owner", "email": OWNER, "type": "app",
-              **overrides}
-    return {"Cf-Access-Jwt-Assertion": jwt.encode(
-      claims, self.signer, algorithm="RS256", headers={"kid": "test-key"})}
 
   def test_browser_health_uses_access_and_credentialed_cors_without_readiness(self):
     # main builds CORS at import time, before setUp installs the staging settings.
@@ -156,3 +158,103 @@ class TestStagingOrigin(unittest.TestCase):
                     {"cors_allow_private_network": True}):
       with self.subTest(changes=changes), patch.object(main, "settings", replace(main.settings, **changes)), self.assertRaises(RuntimeError):
         staging_origin.create_staging_api()
+
+
+class TestHealthOnlyRehearsal(StagingFixture):
+  def setUp(self):
+    super().setUp()
+    self.enterContext(patch.dict(os.environ, UPLOAD_RESERVATIONS_ENABLED="false", PRIVATE_MEDIA_ENABLED="false"))
+    self.enterContext(patch.object(jwt.PyJWKClient, "get_signing_keys", return_value=[self.jwk]))
+    self.enterContext(patch.object(staging_origin, "get_settings", side_effect=lambda: main.settings))
+    self.enterContext(patch.object(staging_origin, "configure_security_logging"))
+    self.db = self.enterContext(patch.object(staging_origin, "get_supabase_admin_client"))
+    self.product = self.enterContext(patch.object(main, "app", side_effect=AssertionError("product called")))
+
+  def client(self):
+    return TestClient(staging_origin.create_staging_rehearsal(), base_url=ORIGIN, follow_redirects=False)
+
+  def test_no_product_dispatch_even_for_owner(self):
+    with self.client() as client:
+      for method, path in (("GET", "/videos"), ("POST", "/upload-reservations"),
+                           ("DELETE", "/account"), ("GET", "/openapi.json"), ("GET", "/health/ready/"),
+                           ("OPTIONS", "/health/ready"), ("HEAD", "/health"), ("POST", "/health/ready")):
+        with self.subTest(method=method, path=path):
+          self.assertEqual(client.request(method, path, headers=self.access_headers()).status_code, 403)
+    self.product.assert_not_called()
+    self.db.assert_not_called()
+
+  def test_no_readiness_without_owner(self):
+    with self.client() as client:
+      self.assertEqual(client.get("/health").json(), {"status":"ok"})
+      for headers in ({}, self.access_headers(email="other@example.invalid"),
+                      {**self.access_headers(), "Host":"test.onrender.com"}):
+        self.assertEqual(client.get("/health/ready", headers=headers).status_code, 403)
+      self.assertEqual(client.get("/health", headers={"Origin": WEB_ORIGIN}).status_code, 403)
+    self.db.assert_not_called()
+
+  def test_rehearsal_rejects_unexpected_browser_origins_before_database_access(self):
+    with self.client() as client:
+      for origins in (["null"], [""], ["https://other.example.invalid"],
+                      [WEB_ORIGIN, WEB_ORIGIN], [WEB_ORIGIN, "https://other.example.invalid"]):
+        with self.subTest(origins=origins):
+          headers = list(self.access_headers().items()) + [("Origin", value) for value in origins]
+          result = client.get("/health/ready", headers=headers)
+          self.assertEqual(result.status_code, 403)
+          self.assertEqual(result.headers["Cache-Control"], "no-store")
+          self.assertNotIn("Access-Control-Allow-Origin", result.headers)
+    self.db.assert_not_called()
+
+  def test_owner_requires_closed_durable_gate(self):
+    with self.client() as client, patch.object(staging_origin, "check_queue_readiness") as check:
+      headers = {**self.access_headers(), "Origin": WEB_ORIGIN}
+      result = client.get("/health/ready", headers=headers)
+      self.assertEqual(result.json(), {"status":"ready"})
+      self.assertEqual(result.headers["Access-Control-Allow-Origin"], WEB_ORIGIN)
+      check.assert_called_once_with(self.db.return_value, uploads_enabled=False,
+                                    require_closed_upload_admission=True, schema_head_only=True)
+      check.side_effect = RuntimeError("sensitive fixture")
+      failed = client.get("/health/ready", headers=headers)
+      self.assertEqual(failed.status_code, 503)
+      self.assertNotIn("sensitive", failed.text)
+      self.assertEqual(failed.headers["Cache-Control"], "no-store")
+
+  def test_flags_are_mandatory_and_must_match(self):
+    for key in ("ANALYSIS_INTAKE_ENABLED", "PRIVATE_MEDIA_ENABLED", "UPLOAD_RESERVATIONS_ENABLED"):
+      for value in (None, "true", "0", ""):
+        with patch.dict(os.environ), self.subTest(key=key,value=value), self.assertRaises(RuntimeError):
+          if value is None:
+            os.environ.pop(key)
+          else:
+            os.environ[key] = value
+          staging_origin.create_staging_rehearsal()
+      with patch.object(main, "settings", replace(main.settings, **{key.lower():True})), self.assertRaises(RuntimeError):
+        staging_origin.create_staging_rehearsal()
+
+  def test_rehearsal_transport_reads_only_gate_values(self):
+    import httpx
+    from postgrest import SyncPostgrestClient
+
+    requests = []
+    def respond(request):
+      requests.append((request.method, request.url.path))
+      if request.url.path == "/upload_admission_control":
+        self.assertEqual(request.url.params["select"], "id,enabled")
+        self.assertEqual(request.url.params["id"], "eq.1")
+        return httpx.Response(200, json={"id": 1, "enabled": False})
+      self.assertEqual(request.method, "HEAD")
+      self.assertEqual(request.url.params["limit"], "1")
+      return httpx.Response(200)
+
+    origin = "https://fixture.invalid"
+    with SyncPostgrestClient(origin) as db, httpx.Client(
+        base_url=origin, transport=httpx.MockTransport(respond)) as transport:
+      with patch.object(db, "session", transport):
+        self.db.return_value = db
+        with self.client() as client:
+          result = client.get("/health/ready", headers=self.access_headers())
+          self.assertEqual(result.status_code, 200)
+    self.assertEqual(requests, [
+      ("HEAD", "/video_deletion_outbox"), ("HEAD", "/saved_lift_deletion_receipts"),
+      ("HEAD", "/analysis_jobs"), ("HEAD", "/upload_reservations"),
+      ("GET", "/upload_admission_control"),
+    ])

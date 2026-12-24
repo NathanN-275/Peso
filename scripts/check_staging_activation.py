@@ -16,7 +16,7 @@ ROLES = ("api", "worker")
 MAX_AGE = timedelta(minutes=15)
 WINDOW_FIELDS = "start_utc end_utc duration_minutes ceiling_cents"
 SERVICE_FIELDS = ("service_id database_url credential_project_ref auto_deploy state source_sha deploy_id "
-                  "docker_command upload_reservations_enabled analysis_intake_enabled private_media_enabled")
+                  "docker_command pre_deploy_command upload_reservations_enabled analysis_intake_enabled private_media_enabled")
 # Match the reviewed render-public-beta-staging.yaml overrides, never the generic Docker default.
 REHEARSAL_COMMAND = ("python -m uvicorn app.staging_origin:create_staging_rehearsal --factory "
                      "--host 0.0.0.0 --port 10000 --no-proxy-headers")
@@ -76,6 +76,20 @@ def read(path):
 # This candidate has no reviewed Git commit or installed recovery image.
 # Do not turn an old artifact SHA or an untrusted receipt into a release pin.
 REVIEWED_REHEARSAL_SHA = None
+# Independently reviewed (source_sha, deploy_id) of the suspended recovery API.
+REVIEWED_API_RECOVERY = None
+
+# All staging API deployment sources through 2026-12-23 lack the staging module.
+# An unlisted SHA still requires independent artifact and configuration review.
+MISSING_STAGING_MODULE = (
+    "3fde3b4a5723fdccad958c7dc31ba374a665f314",
+    "b586bbedc45cf0b57568ccbce97059988d71f8b3",
+    "1f6cf65e29c43de89abdad32bd447bb132821748",
+    "77c10ca22ba1860081b60a81034d48b17b794f6f",
+    "99ab4cef70cf483938f193f096e916649ba2e031",
+    "a43705709d1c1652bed86ee190a2afdd3ea7fcab",
+    "9f40eb526bbc118cf0927c5c55b699636874ea2d",
+)
 
 
 def check(plan, receipt, *, now, held=None, running=None):
@@ -133,9 +147,6 @@ def check(plan, receipt, *, now, held=None, running=None):
     baseline = plan["rollback"]
     fields(baseline, "holding_deploy api worker")
     require(baseline["holding_deploy"] == HOLDING, "Unexpected holding deploy.")
-    fields(baseline["api"], "source_sha deploy_id")
-    require(baseline["api"]["source_sha"] != "3fde3b4a5723fdccad958c7dc31ba374a665f314",
-            "Retained API lacks app.staging_origin. No compatible rollback established.")
     web = receipt["web"]
     fields(web, "site_id origin deploy_id")
     require(web["site_id"] == b["site_id"] and web["origin"] == b["site_origin"]
@@ -146,12 +157,28 @@ def check(plan, receipt, *, now, held=None, running=None):
     fields(services, "api worker")
     for role in ROLES:
         s, base = services[role], baseline[role]
-        fields(base, "source_sha deploy_id")
+        fields(base, "source_sha deploy_id pre_deploy_command" + (
+            " docker_command health_check_path" if role == "api" else ""))
         require(matches(base["source_sha"], "[0-9a-f]{40}") and matches(base["deploy_id"], "dep-[a-z0-9]{20}"),
                 "Invalid captured rollback target.")
         changed_restore_id = phase == "restored" and type(s) is dict and s.get("deploy_id") != base["deploy_id"]
-        fields(s, SERVICE_FIELDS + (" rollback_lineage" if changed_restore_id else ""))
+        fields(s, SERVICE_FIELDS + (" health_check_path" if role == "api" else "")
+               + (" rollback_lineage" if changed_restore_id else ""))
+        # Either a new deployment or its rollback could run a hook before startup.
+        require(s["pre_deploy_command"] == "", "Unexpected pre-deploy command.")
+        require(base["pre_deploy_command"] == "", "Rollback pre-deploy command must be empty.")
+        if role == "api":
+            require(s["health_check_path"] == "/health", "Render must probe public liveness at /health.")
         expected_command = REHEARSAL_COMMAND if rehearsal and role == "api" else COMMANDS[role]
+        if role == "api":
+            require(base["source_sha"] not in MISSING_STAGING_MODULE,
+                    "Retained API lacks app.staging_origin. No compatible rollback established.")
+            if rehearsal:
+                require(REVIEWED_API_RECOVERY == (base["source_sha"], base["deploy_id"]),
+                        "Health-only rollback has no matching independent recovery pin.")
+            # A rollback uses the target deploy's settings even after a save-only change.
+            require(base["docker_command"] == expected_command and base["health_check_path"] == "/health",
+                    "Incompatible API rollback command or health check.")
         require(s["docker_command"] == expected_command, "Staging service command mismatch.")
         # Only the non-HTTP worker needs the reservation flag for its readiness check.
         require(s["upload_reservations_enabled"] is (role == "worker")
@@ -205,7 +232,8 @@ def check(plan, receipt, *, now, held=None, running=None):
     require(all(proofs[k] is True for k in proofs), "Missing independent scope, protection, rollback or budget evidence.")
     runtime = receipt["runtime"]
     if phase == "running":
-        fields(runtime, "owner_api_allowed anonymous_api_denied wrong_owner_denied direct_origin_protection_verified")
+        fields(runtime, "owner_api_allowed anonymous_api_denied wrong_owner_denied direct_origin_protection_verified"
+               + (" foreign_origin_denied owner_product_routes_denied" if rehearsal else ""))
         require(all(v is True for v in runtime.values()), "Running API authorization not established.")
     else:
         require(runtime is None, "Runtime results do not belong to a suspended service.")
