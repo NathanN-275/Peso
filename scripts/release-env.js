@@ -16,15 +16,11 @@ const TURNSTILE_TEST_SITE_KEYS = new Set([
   '2x00000000000000000000BB',
   '3x00000000000000000000FF',
 ]);
-const STUDENT_API_BINDING_PATH = require('node:path').resolve(
-  __dirname,
-  '../config/student-api-release-binding.json'
-);
 const RENDER_BETA_BINDING_PATH = require('node:path').resolve(
   __dirname,
   '../config/render-beta-release-binding.json'
 );
-const RENDER_BETA_ORIGIN = 'https://peso-beta-api.onrender.com';
+const RENDER_BETA_WEB_ORIGIN = 'https://main--peso-webapp.netlify.app';
 
 function clean(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -53,14 +49,6 @@ function isExactAuthChallengeUrl(value) {
   }
 }
 
-function loadStudentApiBinding() {
-  try {
-    return JSON.parse(require('node:fs').readFileSync(STUDENT_API_BINDING_PATH, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
 function loadRenderBetaBinding() {
   try {
     return JSON.parse(require('node:fs').readFileSync(RENDER_BETA_BINDING_PATH, 'utf8'));
@@ -69,30 +57,20 @@ function loadRenderBetaBinding() {
   }
 }
 
-function approvedStudentApi(binding) {
-  if (!binding || binding.schema_version !== 1 || binding.status !== 'accepted' ||
-      !/^ghcr\.io\/nathann-275\/peso-backend@sha256:[a-f0-9]{64}$/.test(binding.image_reference ?? '') ||
-      !/^[a-f0-9]{64}$/.test(binding.azure_deployment_outputs_sha256 ?? '') ||
-      !/^[1-9][0-9]*$/.test(binding.source_workflow_run_id ?? '')) return '';
-  try {
-    const api = new URL(binding.api_url);
-    const hostname = /^peso-student-api\.[a-z0-9-]+\.westus3\.azurecontainerapps\.io$/;
-    return api.protocol === 'https:' && !api.port && api.origin === binding.api_url &&
-      hostname.test(api.hostname) ? api.origin : '';
-  } catch {
-    return '';
-  }
-}
-
 function approvedRenderBetaApi(binding) {
   if (!binding || binding.schema_version !== 1 || binding.status !== 'accepted' ||
       !/^[a-f0-9]{64}$/.test(binding.blueprint_sha256 ?? '') ||
       !/^[a-f0-9]{40}$/.test(binding.source_commit ?? '') ||
-      !/^srv-[a-z0-9]+$/.test(binding.api_service_id ?? '') ||
-      !/^srv-[a-z0-9]+$/.test(binding.worker_service_id ?? '')) return '';
+      !/^srv-[a-z0-9]{20}$/.test(binding.api_service_id ?? '') ||
+      !/^srv-[a-z0-9]{20}$/.test(binding.worker_service_id ?? '') ||
+      binding.api_service_id === binding.worker_service_id ||
+      [binding.api_service_id, binding.worker_service_id].some((id) => [
+        'srv-dak9ohfqj5pc73ac2ga0', 'srv-dak9ohfqj5pc73ac2g8g', 'srv-d9poevht0dsc73d07d3g',
+      ].includes(id))) return '';
   try {
     const api = new URL(binding.api_url);
-    return api.origin === RENDER_BETA_ORIGIN && api.href === `${RENDER_BETA_ORIGIN}/`
+    return api.protocol === 'https:' && !api.port && api.origin === binding.api_url &&
+      /^peso-public-beta-staging-api(?:-[a-z0-9]+)*\.onrender\.com$/.test(api.hostname)
       ? api.origin
       : '';
   } catch {
@@ -101,8 +79,9 @@ function approvedRenderBetaApi(binding) {
 }
 
 function validateReleaseEnv(environment, {
-  studentApiBinding = loadStudentApiBinding(),
   renderBetaBinding = loadRenderBetaBinding(),
+  combinedBinding = require('../config/combined-web-release-binding.json'),
+  stagingBinding = require('../config/staging-web-release-binding.json'),
 } = {}) {
   const errors = REQUIRED_PUBLIC_VARIABLES
     .filter((name) => !clean(environment[name]))
@@ -128,37 +107,31 @@ function validateReleaseEnv(environment, {
     environment.PESO_RELEASE_ENV || environment.EAS_BUILD_PROFILE || environment.CONTEXT
   );
 
+  const { isStagingProject, validateStagingWebEnvironment } = require('./staging-web-environment');
+  if (releaseEnvironment === 'web-staging' || isStagingProject(environment, stagingBinding)) {
+    errors.push(...validateStagingWebEnvironment(environment, stagingBinding));
+  }
+
   if (releaseEnvironment === 'student') {
-    const { STUDENT_SUPABASE_URL, STUDENT_ORIGIN } = require('./student-environment');
-    const expectedStudentApi = approvedStudentApi(studentApiBinding);
-    if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== STUDENT_SUPABASE_URL) {
-      errors.push('Student website must use the permanent peso-staging Supabase project.');
-    }
-    try {
-      const api = new URL(clean(environment.EXPO_PUBLIC_PRODUCTION_BACKEND_URL));
-      const challenge = new URL(challengeUrl);
-      if (!expectedStudentApi || api.origin !== expectedStudentApi ||
-          api.origin !== clean(environment.EXPO_PUBLIC_PRODUCTION_BACKEND_URL) || api.protocol !== 'https:' ||
-          api.port || challenge.origin !== STUDENT_ORIGIN) {
-        throw new Error('invalid Student endpoint');
-      }
-    } catch {
-      errors.push('Student website must use the exact approved Student API and test-site challenge origin.');
-    }
+    errors.push('The Azure Student deployment is retired.');
   }
 
   if (releaseEnvironment === 'render-beta') {
-    const { STUDENT_SUPABASE_URL, STUDENT_ORIGIN } = require('./student-environment');
+    const { STAGING_SUPABASE_URL } = require('./staging-project');
     const expectedRenderBetaApi = approvedRenderBetaApi(renderBetaBinding);
-    if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== STUDENT_SUPABASE_URL) {
+    if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== STAGING_SUPABASE_URL) {
       errors.push('Render beta website must use the permanent peso-staging Supabase project.');
+    }
+    if (clean(environment.EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED) !== 'false') {
+      errors.push('Render beta smoke builds must explicitly disable private media.');
     }
     try {
       const api = new URL(clean(environment.EXPO_PUBLIC_PRODUCTION_BACKEND_URL));
       const challenge = new URL(challengeUrl);
       if (!expectedRenderBetaApi || api.origin !== expectedRenderBetaApi ||
           api.origin !== clean(environment.EXPO_PUBLIC_PRODUCTION_BACKEND_URL) || api.protocol !== 'https:' ||
-          api.port || challenge.origin !== STUDENT_ORIGIN) {
+          api.port || challenge.origin !== RENDER_BETA_WEB_ORIGIN ||
+          clean(environment.EXPO_PUBLIC_BACKEND_URL)) {
         throw new Error('invalid Render beta endpoint');
       }
     } catch {
@@ -166,8 +139,28 @@ function validateReleaseEnv(environment, {
     }
   }
 
+  if (releaseEnvironment === 'public-beta') {
+    // The historical IDs and the health-only pilot are not product APIs.
+    // Reopen this gate only with a reviewed product binding and artifact receipts.
+    errors.push('Public beta is blocked until the full product API and worker binding is reviewed.');
+    if (clean(environment.EXPO_PUBLIC_SUPABASE_URL) !== 'https://jfgiydtrskpqxyorvvbc.supabase.co') {
+      errors.push('Public beta must use Nathan\'s selected PesoDatabase project.');
+    }
+    try {
+      const site = new URL(combinedBinding.site_origin);
+      const api = new URL(combinedBinding.api_url);
+      if (site.protocol !== 'https:' || site.origin !== combinedBinding.site_origin ||
+          api.protocol !== 'https:' || api.origin !== combinedBinding.api_url ||
+          clean(environment.EXPO_PUBLIC_PRODUCTION_BACKEND_URL) !== api.origin ||
+          new URL(challengeUrl).origin !== site.origin ||
+          clean(environment.EXPO_PUBLIC_BACKEND_URL)) throw new Error('unbound endpoint');
+    } catch {
+      errors.push('Public beta must use the exact verified API and challenge origin without a backend override.');
+    }
+  }
+
   if (
-    releaseEnvironment === 'production' &&
+    ['production', 'public-beta'].includes(releaseEnvironment) &&
     TURNSTILE_TEST_SITE_KEYS.has(clean(environment.EXPO_PUBLIC_TURNSTILE_SITE_KEY))
   ) {
     errors.push('Cloudflare Turnstile test site keys are not allowed in production.');
@@ -187,7 +180,7 @@ function validateReleaseEnv(environment, {
   };
 }
 
-function runCli() {
+async function runCli() {
   const result = validateReleaseEnv(process.env);
 
   for (const warning of result.warnings) {
@@ -203,17 +196,23 @@ function runCli() {
     return;
   }
 
+  if (process.env.PESO_RELEASE_ENV === 'web-staging'
+      || require('./staging-web-environment').isStagingProject(process.env)) {
+    await require('./staging-web-environment').verifyStagingPublicKey(process.env);
+  }
   console.log('Release configuration is valid.');
 }
 
 if (require.main === module) {
-  runCli();
+  runCli().catch(() => {
+    console.error('Staging public credential verification failed; release is blocked.');
+    process.exitCode = 1;
+  });
 }
 
 module.exports = {
+  RENDER_BETA_WEB_ORIGIN,
   approvedRenderBetaApi,
-  approvedStudentApi,
   loadRenderBetaBinding,
-  loadStudentApiBinding,
   validateReleaseEnv,
 };

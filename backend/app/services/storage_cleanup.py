@@ -8,7 +8,7 @@ from typing import Any
 
 from .config import Settings, get_settings
 from .storage_service import StorageService
-from .video_repository import VideoRepository
+from .video_repository import VideoRepository, validate_media_deletion_task
 from .video_storage_paths import storage_path_belongs_to_user
 
 
@@ -99,10 +99,6 @@ def _object_timestamp(storage_object: dict[str, Any]) -> datetime | None:
   )
 
 
-def _video_updated_at(video: dict[str, Any]) -> datetime | None:
-  return _parse_datetime(video.get("updated_at")) or _parse_datetime(video.get("created_at"))
-
-
 def _is_older_than(timestamp: datetime | None, cutoff: datetime) -> bool:
   return timestamp is not None and timestamp < cutoff
 
@@ -127,10 +123,13 @@ class StorageCleanupService:
     repository: VideoRepository | None = None,
     storage: StorageService | None = None,
     settings: Settings | None = None,
+    *,
+    archive_storage: StorageService | None = None,
   ) -> None:
     self.repository = repository or VideoRepository()
     self.storage = storage or StorageService()
     self.settings = settings or get_settings()
+    self.archive_storage = archive_storage
 
   def run(self, *, dry_run: bool = False, now: datetime | None = None) -> StorageCleanupReport:
     cleanup_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -172,6 +171,23 @@ class StorageCleanupService:
 
     return report
 
+  def process_deletions(self, tasks: list[dict[str, Any]], *, dry_run: bool = False) -> StorageCleanupReport:
+    """Process only committed snapshots supplied by the caller, without a retention sweep."""
+    report = StorageCleanupReport(dry_run=dry_run)
+    try:
+      if not isinstance(tasks, list) or not tasks:
+        raise ValueError("Cleanup snapshots are required")
+      for task in tasks:
+        validate_media_deletion_task(task)
+      if len({task["video_id"] for task in tasks}) != len(tasks):
+        raise ValueError("Duplicate cleanup snapshots")
+    except Exception:
+      report.errors.append("Unable to validate pending media deletion; no storage deletion was attempted.")
+      return report
+    self._process_deletion_tasks(tasks, report=report, object_by_path={},
+                                 scheduled_storage_paths=set(), dry_run=dry_run)
+    return report
+
   def _list_storage_objects(self, report: StorageCleanupReport) -> list[dict[str, Any]]:
     try:
       return self.storage.list_storage_objects_recursive()
@@ -211,96 +227,92 @@ class StorageCleanupService:
     dry_run: bool,
     now: datetime,
   ) -> None:
-    stale_cutoff = now - timedelta(hours=self.settings.stale_processing_hours)
-    candidates: dict[str, tuple[dict[str, Any], str]] = {}
-
     try:
       expired_videos = self.repository.list_expired_pending_videos()
-    except Exception as error:
-      message = f"Unable to list expired pending videos: {error}"
-      logger.warning(message)
-      report.errors.append(message)
+    except Exception:
+      report.errors.append("Unable to list expired videos; retention was not claimed.")
       expired_videos = []
 
     for video in expired_videos:
-      if not self._video_can_be_deleted(video, stale_cutoff=stale_cutoff):
+      if video.get("save_state") == "saved" or video.get("is_saved"):
         continue
-
-      video_id = str(video.get("id") or "")
-
-      if video_id:
-        candidates[video_id] = (video, "expired")
-
-    try:
-      stale_videos = self.repository.list_stale_pending_in_progress_videos(stale_cutoff.isoformat())
-    except Exception as error:
-      message = f"Unable to list stale pending videos: {error}"
-      logger.warning(message)
-      report.errors.append(message)
-      stale_videos = []
-
-    for video in stale_videos:
-      if video.get("save_state") == "saved":
+      if str(video.get("status") or "") in IN_PROGRESS_STATUSES:
         continue
-
       video_id = str(video.get("id") or "")
-
-      if video_id and video_id not in candidates:
-        candidates[video_id] = (video, "stale")
-
-    for video_id, (video, reason) in candidates.items():
-      source_path = video.get("storage_path")
       user_id = str(video.get("user_id") or "")
-
-      if (
-        not isinstance(source_path, str)
-        or not is_app_storage_path(source_path)
-        or not storage_path_belongs_to_user(source_path, user_id)
-      ):
+      paths = self._video_storage_paths(video)
+      if not video_id or not paths or not storage_path_belongs_to_user(video.get("storage_path") or "", user_id):
         report.errors.append(f"Skipped video {video_id} because its storage path is outside the owning user folder.")
         continue
-
-      if reason == "expired":
-        report.expired_pending_videos += 1
-      else:
-        report.stale_pending_videos += 1
-
-      storage_paths = self._video_storage_paths(video)
-      storage_paths.extend(self._export_paths_for_video(video, video_id, object_by_path.values()))
-
-      storage_deleted = self._delete_storage_paths(
-        storage_paths,
-        report=report,
-        object_by_path=object_by_path,
-        scheduled_storage_paths=scheduled_storage_paths,
-        dry_run=dry_run,
-      )
-
       if dry_run:
+        report.expired_pending_videos += 1
+        paths.extend(self._export_paths_for_video(video, video_id, object_by_path.values()))
+        self._delete_storage_paths(paths, report=report, object_by_path=object_by_path,
+                                   scheduled_storage_paths=scheduled_storage_paths, dry_run=True)
         continue
-
-      if not storage_deleted:
-        report.errors.append(f"Skipped deleting video row {video_id} because storage cleanup failed.")
-        continue
-
       try:
-        self.repository.mark_discarded(video_id)
-        report.deleted_count += 1
-      except Exception as error:
-        message = f"Unable to mark video {video_id} as discarded: {error}"
-        logger.warning(message)
-        report.errors.append(message)
+        claimed = self.repository.claim_expired_deletion(video_id)
+        if claimed:
+          report.expired_pending_videos += 1
+      except Exception:
+        # Missing migration, concurrent transaction failure, or malformed paths:
+        # do not fall back to the old non-atomic storage-first deletion.
+        report.errors.append(f"Unable to claim expired video {video_id}; no storage deletion was attempted for it.")
 
-  def _video_can_be_deleted(self, video: dict[str, Any], *, stale_cutoff: datetime) -> bool:
-    if video.get("save_state") == "saved":
-      return False
+    try:
+      pending = self.repository.list_pending_deletions()
+    except Exception:
+      report.errors.append("Unable to read pending media deletions; verify the retention migration.")
+      return
+    self._process_deletion_tasks(pending, report=report, object_by_path=object_by_path,
+                                 scheduled_storage_paths=scheduled_storage_paths, dry_run=dry_run)
 
-    status = str(video.get("status") or "")
-
-    if status not in IN_PROGRESS_STATUSES:
-      return True
-
-    return _is_older_than(_video_updated_at(video), stale_cutoff)
+  def _process_deletion_tasks(
+    self, tasks: list[dict[str, Any]], *, report: StorageCleanupReport,
+    object_by_path: dict[str, dict[str, Any]], scheduled_storage_paths: set[str], dry_run: bool,
+  ) -> None:
+    for task in tasks:
+      try:
+        validate_media_deletion_task(task)
+        video_id = task["video_id"]
+        user_id = task["user_id"]
+        paths = task["storage_paths"]
+        archives = task["archive_paths"]
+        prefixes = task["export_prefixes"]
+        expected_prefix = f"{user_id}/exports/{video_id}-"
+        # Retention tasks created before the extended schema have an empty
+        # prefix snapshot; they still need a fresh deterministic export listing.
+        paths = list(paths)
+        for prefix in set(prefixes or [expected_prefix]):
+          listed = self.storage.list_storage_prefix(prefix)
+          if any(not isinstance(path, str) or not path.startswith(prefix)
+                 or not storage_path_belongs_to_user(path, user_id) for path in listed):
+            raise ValueError("Unsafe listed export path")
+          paths.extend(listed)
+        archive_storage = self.archive_storage
+        if archives and archive_storage is None and not dry_run:
+          archive_storage = StorageService(bucket="saved-lift-exports")
+          self.archive_storage = archive_storage
+      except Exception:
+        report.errors.append("Unable to validate or list pending media deletion; its task was retained.")
+        continue
+      # Validate both buckets and every listing before the first deletion.
+      deleted = self._delete_storage_paths(paths, report=report, object_by_path=object_by_path,
+                                           scheduled_storage_paths=scheduled_storage_paths, dry_run=dry_run)
+      if archives:
+        archives_deleted = self._delete_storage_paths(
+          archives, report=report, object_by_path={},
+          scheduled_storage_paths=scheduled_storage_paths, dry_run=dry_run,
+          storage=archive_storage, bucket="saved-lift-exports")
+        deleted = deleted and archives_deleted
+      if deleted and not dry_run:
+        try:
+          if self.repository.complete_deletion(task):
+            report.deleted_count += 1
+          else:
+            report.errors.append(f"Pending media deletion {video_id} changed; it will be retried.")
+        except Exception:
+          report.errors.append(f"Unable to acknowledge media deletion {video_id}; it will be retried.")
 
   def _video_storage_paths(self, video: dict[str, Any]) -> list[str]:
     storage_paths: list[str] = []
@@ -416,6 +428,8 @@ class StorageCleanupService:
     object_by_path: dict[str, dict[str, Any]],
     scheduled_storage_paths: set[str],
     dry_run: bool,
+    storage: StorageService | None = None,
+    bucket: str = "videos",
   ) -> bool:
     deleted_all_paths = True
 
@@ -425,10 +439,11 @@ class StorageCleanupService:
         deleted_all_paths = False
         continue
 
-      if path in scheduled_storage_paths:
+      scheduled_path = path if bucket == "videos" else f"{bucket}:{path}"
+      if scheduled_path in scheduled_storage_paths:
         continue
 
-      scheduled_storage_paths.add(path)
+      scheduled_storage_paths.add(scheduled_path)
       report.storage_objects += 1
       report.bytes_reclaimable += _object_size_bytes(object_by_path.get(path, {}))
 
@@ -436,9 +451,10 @@ class StorageCleanupService:
         continue
 
       try:
-        self.storage.delete_storage_path(path)
+        (storage or self.storage).delete_storage_path(path)
       except Exception as error:
         deleted_all_paths = False
+        scheduled_storage_paths.discard(scheduled_path)
         message = f"Unable to delete storage object {path}: {error}"
         logger.warning(message)
         report.errors.append(message)

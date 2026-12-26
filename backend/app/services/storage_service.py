@@ -13,7 +13,7 @@ from fastapi import HTTPException, status
 from .config import get_settings
 from .http_client import get_pooled_http_client
 from .supabase_client import get_supabase_admin_client
-from .azure_blob_storage import get_azure_blob_storage, is_azure_source_path
+from .legacy_storage import get_azure_blob_storage, is_azure_source_path
 
 
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
@@ -32,6 +32,75 @@ FFPROBE_ERROR_LOG_LIMIT = 500
 
 
 logger = logging.getLogger(__name__)
+
+
+def _is_http_error_status(value: Any) -> bool:
+  if isinstance(value, bool):
+    return False
+  if isinstance(value, int):
+    return value >= 400
+  if isinstance(value, str) and value.isdigit():
+    return int(value) >= 400
+  return False
+
+
+def _remove_item_has_error(item: Any) -> bool:
+  if not isinstance(item, dict):
+    return False
+  for key in ("error", "errors", "Errors", "Code"):
+    if item.get(key):
+      return True
+  return _is_http_error_status(item.get("statusCode"))
+
+
+def _validate_remove_response(bucket: str, response: Any, requested_paths: list[str]) -> None:
+  """Validate a Supabase Storage remove() response and fail closed on object errors."""
+  if response is None:
+    return
+
+  failed_count = 0
+  invalid_payload = False
+
+  if isinstance(response, dict):
+    errors_value = response.get("Errors")
+    if errors_value is None:
+      errors_value = response.get("errors")
+    if isinstance(errors_value, list):
+      failed_count = len(errors_value)
+    elif errors_value:
+      failed_count = 1
+    elif response.get("error") or response.get("Code") or _is_http_error_status(response.get("statusCode")):
+      failed_count = 1
+    elif isinstance(response.get("data"), list):
+      failed_count = sum(1 for item in response["data"] if _remove_item_has_error(item))
+    elif isinstance(response.get("Deleted"), list):
+      failed_count = 0
+    elif errors_value is None and "error" not in response and "Errors" not in response and "errors" not in response:
+      invalid_payload = True
+  elif isinstance(response, list):
+    failed_count = sum(1 for item in response if _remove_item_has_error(item))
+  else:
+    invalid_payload = True
+
+  if invalid_payload:
+    logger.warning(
+      "Storage deletion returned unexpected payload event=storage_delete_invalid_response bucket=%s requested_count=%d response_type=%s",
+      bucket,
+      len(requested_paths),
+      type(response).__name__,
+    )
+    raise RuntimeError(f"Storage deletion returned an unexpected response in bucket {bucket}.")
+
+  if failed_count > 0:
+    logger.warning(
+      "Storage deletion reported errors event=storage_delete_failed bucket=%s requested_count=%d failed_count=%d",
+      bucket,
+      len(requested_paths),
+      failed_count,
+    )
+    raise RuntimeError(
+      f"Storage deletion failed for {failed_count} of {len(requested_paths)} object(s) in bucket {bucket}."
+    )
 
 
 def _metadata_value(object_info: dict[str, Any], *keys: str) -> Any:
@@ -313,6 +382,10 @@ class StorageService:
     except FileNotFoundError:
       return
 
+  def _remove_paths(self, paths: list[str]) -> None:
+    response = self.client.storage.from_(self.bucket).remove(paths)
+    _validate_remove_response(self.bucket, response, paths)
+
   def delete_storage_path(self, storage_path: str) -> None:
     if not storage_path:
       return
@@ -324,11 +397,21 @@ class StorageService:
       UploadReservationRepository().mark_blob_deleted(storage_path)
       return
 
-    self.client.storage.from_(self.bucket).remove([storage_path])
+    self._remove_paths([storage_path])
 
   def list_storage_objects(self, folder: str = "") -> list[dict[str, Any]]:
-    objects = self.client.storage.from_(self.bucket).list(folder.strip("/"))
-    return objects if isinstance(objects, list) else []
+    objects: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+      page = self.client.storage.from_(self.bucket).list(folder.strip("/"), {
+        "limit": 100, "offset": offset, "sortBy": {"column": "name", "order": "asc"},
+      })
+      if not isinstance(page, list):
+        raise RuntimeError("Storage listing returned an invalid response.")
+      objects.extend(page)
+      if len(page) < 100:
+        return objects
+      offset += len(page)
 
   def list_storage_objects_recursive(
     self,
@@ -374,11 +457,34 @@ class StorageService:
     return size_bytes if size_bytes is not None else 0
 
   def list_storage_prefix(self, prefix: str) -> list[str]:
+    if prefix.endswith("/"):
+      # A directory prefix must enumerate its contents, not remove the virtual
+      # folder entry returned by listing its parent. Finish listing before any
+      # deletion so a partial listing cannot be mistaken for complete cleanup.
+      root = prefix.strip("/")
+      if not root:
+        raise ValueError("Refusing an empty storage directory prefix.")
+      paths: list[str] = []
+      pending = [(root, 0)]
+      while pending:
+        folder, depth = pending.pop()
+        if depth > 32:
+          raise RuntimeError("Storage directory exceeds the cleanup depth limit.")
+        for item in self.list_storage_objects(folder):
+          if not isinstance(item, dict):
+            raise RuntimeError("Storage directory returned an invalid entry.")
+          name = item.get("name")
+          if not isinstance(name, str) or not name or name in {".", ".."} or "/" in name:
+            raise RuntimeError("Storage directory returned an invalid object name.")
+          path = f"{folder}/{name}"
+          if _storage_item_is_folder(item):
+            pending.append((path, depth + 1))
+          else:
+            paths.append(path)
+      return paths
     folder, _, name_prefix = prefix.rstrip("/").rpartition("/")
-    try:
-      objects = self.client.storage.from_(self.bucket).list(folder)
-    except Exception:
-      return []
+    # Listing failure is not an empty folder: deletion must remain retryable.
+    objects = self.list_storage_objects(folder)
 
     return [
       f"{folder}/{item['name']}" if folder else item["name"]
@@ -391,8 +497,8 @@ class StorageService:
   def delete_storage_prefix(self, prefix: str) -> None:
     paths = self.list_storage_prefix(prefix)
 
-    if paths:
-      self.client.storage.from_(self.bucket).remove(paths)
+    for offset in range(0, len(paths), 100):
+      self._remove_paths(paths[offset:offset + 100])
 
   def delete_storage_paths(self, storage_paths: list[str]) -> None:
     paths = [path for path in dict.fromkeys(storage_paths) if path]
@@ -442,15 +548,16 @@ class StorageService:
     content_type: str,
     cache_control: str = DEFAULT_CACHE_CONTROL_SECONDS,
   ) -> None:
-    self.client.storage.from_(self.bucket).upload(
-      storage_path,
-      local_path,
-      {
-        "content-type": content_type,
-        "cache-control": cache_control,
-        "upsert": "false",
-      },
-    )
+    with local_path.open("rb") as source:
+      self.client.storage.from_(self.bucket).upload(
+        storage_path,
+        source,
+        {
+          "content-type": content_type,
+          "cache-control": cache_control,
+          "upsert": "false",
+        },
+      )
 
   def create_signed_url(self, storage_path: str, expires_in: int = 3600) -> str:
     expires_in = min(expires_in, get_settings().signed_url_ttl_seconds)

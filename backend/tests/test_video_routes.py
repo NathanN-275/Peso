@@ -63,6 +63,21 @@ class VideoRoutesTest(unittest.TestCase):
     get_settings.cache_clear()
     reset_video_work_limits_for_tests()
 
+  def test_pilot_disables_analysis_and_preflight_before_any_media_or_queue_work(self) -> None:
+    with (
+      patch.dict(os.environ, {"ANALYSIS_INTAKE_ENABLED": "false"}),
+      patch("app.routes.videos.VideoRepository") as videos,
+      patch("app.routes.videos.StorageService") as storage,
+      patch("app.routes.videos.AnalysisJobRepository") as jobs,
+    ):
+      get_settings.cache_clear()
+      for handler in (queue_analysis, run_quality_preflight):
+        with self.subTest(handler=handler.__name__), self.assertRaises(HTTPException) as blocked:
+          handler(VIDEO_ID, USER_ID)
+        self.assertEqual(blocked.exception.status_code, 503)
+      for dependency in (videos, storage, jobs):
+        dependency.assert_not_called()
+
   def test_queue_analysis_queues_uploaded_owned_video(self) -> None:
     repository = MagicMock()
     repository.require_owned_video.return_value = {
@@ -90,67 +105,6 @@ class VideoRoutesTest(unittest.TestCase):
     self.assertEqual(response.status, "queued")
     self.assertEqual(str(response.job_id), "55555555-5555-5555-5555-555555555555")
     self.assertEqual(response.stage, "queued")
-
-  def test_batch_delete_permanently_removes_each_owned_saved_lift(self) -> None:
-    second_video_id = UUID("22222222-2222-2222-2222-222222222222")
-    repository = MagicMock()
-    repository.get_owned_videos.return_value = [
-      {
-        "id": str(VIDEO_ID),
-        "user_id": USER_ID,
-        "save_state": "saved",
-        "storage_path": f"{USER_ID}/uploads/{VIDEO_ID}.mov",
-      },
-      {
-        "id": str(second_video_id),
-        "user_id": USER_ID,
-        "save_state": "saved",
-        "storage_path": f"{USER_ID}/uploads/{second_video_id}.mov",
-      },
-    ]
-    repository.video_is_saved.return_value = True
-    storage = MagicMock()
-
-    with (
-      patch("app.routes.videos.VideoRepository", return_value=repository),
-      patch("app.routes.videos.StorageService", return_value=storage),
-    ):
-      response = delete_saved_lifts(
-        DeleteSavedLiftsRequest(lift_ids=[VIDEO_ID, second_video_id, VIDEO_ID]),
-        USER_ID,
-      )
-
-    self.assertEqual(response.deleted_count, 2)
-    self.assertEqual(
-      [call.args[0] for call in repository.delete_video_with_analysis.call_args_list],
-      [str(VIDEO_ID), str(second_video_id)],
-    )
-
-  def test_batch_delete_rejects_selection_containing_unowned_lift_before_mutation(self) -> None:
-    second_video_id = UUID("22222222-2222-2222-2222-222222222222")
-    repository = MagicMock()
-    repository.get_owned_videos.return_value = [
-      {
-        "id": str(VIDEO_ID),
-        "user_id": USER_ID,
-        "save_state": "saved",
-        "storage_path": f"{USER_ID}/uploads/{VIDEO_ID}.mov",
-      }
-    ]
-
-    with (
-      patch("app.routes.videos.VideoRepository", return_value=repository),
-      patch("app.routes.videos.StorageService") as storage,
-      self.assertRaises(HTTPException) as raised,
-    ):
-      delete_saved_lifts(
-        DeleteSavedLiftsRequest(lift_ids=[VIDEO_ID, second_video_id]),
-        USER_ID,
-      )
-
-    self.assertEqual(raised.exception.status_code, 404)
-    repository.delete_video_with_analysis.assert_not_called()
-    storage.assert_not_called()
 
   def test_storage_usage_endpoint_returns_quota_report_without_mutation(self) -> None:
     quota_service = MagicMock()
@@ -715,6 +669,7 @@ class VideoRoutesTest(unittest.TestCase):
 
   def test_analysis_activity_is_owner_scoped_and_maps_retry_to_queued(self) -> None:
     repository = MagicMock()
+    repository.analysis_source_file_names.return_value = {str(VIDEO_ID): "IMG_0013.MOV"}
     repository.list_analysis_activity_videos.return_value = [
       {
         "id": str(VIDEO_ID),
@@ -758,6 +713,8 @@ class VideoRoutesTest(unittest.TestCase):
       response = get_analysis_activity(USER_ID)
 
     repository.list_analysis_activity_videos.assert_called_once_with(USER_ID)
+    repository.analysis_source_file_names.assert_called_once_with(USER_ID, [str(VIDEO_ID)])
+    self.assertEqual(response.items[0].source_file_name, "IMG_0013.MOV")
     repository.count_user_in_progress_videos.assert_called_once_with(USER_ID)
     jobs.latest_for_videos.assert_called_once_with([str(VIDEO_ID)])
     self.assertEqual(response.active_count, 1)
@@ -775,6 +732,7 @@ class VideoRoutesTest(unittest.TestCase):
 
   def test_analysis_activity_returns_replace_upload_for_invalid_video(self) -> None:
     repository = MagicMock()
+    repository.analysis_source_file_names.return_value = {}
     repository.list_analysis_activity_videos.return_value = [{
       "id": str(VIDEO_ID),
       "status": "failed",
@@ -806,6 +764,7 @@ class VideoRoutesTest(unittest.TestCase):
 
   def test_analysis_activity_corrects_historical_invalid_stream_timeout(self) -> None:
     repository = MagicMock()
+    repository.analysis_source_file_names.return_value = {}
     repository.list_analysis_activity_videos.return_value = [{
       "id": str(VIDEO_ID),
       "status": "failed",
@@ -842,6 +801,7 @@ class VideoRoutesTest(unittest.TestCase):
 
   def test_analysis_activity_returns_retry_for_timeout(self) -> None:
     repository = MagicMock()
+    repository.analysis_source_file_names.return_value = {}
     repository.list_analysis_activity_videos.return_value = [{
       "id": str(VIDEO_ID),
       "status": "failed",
@@ -873,6 +833,7 @@ class VideoRoutesTest(unittest.TestCase):
 
   def test_analysis_activity_returns_service_unavailable_when_queue_schema_is_missing(self) -> None:
     repository = MagicMock()
+    repository.analysis_source_file_names.return_value = {}
     repository.list_analysis_activity_videos.return_value = [
       {
         "id": str(VIDEO_ID),
@@ -1308,6 +1269,18 @@ class VideoRoutesTest(unittest.TestCase):
     avatar_storage = MagicMock()
     archive_storage = MagicMock()
     admin_client = MagicMock()
+    events: list[str] = []
+    def rpc(name, params):
+      events.append(f"rpc:{name}")
+      self.assertEqual(name, "begin_private_media_owner_deletion")
+      self.assertEqual(params, {"p_user_id": USER_ID})
+      res = MagicMock()
+      res.execute.return_value.data = [{"deleting_at": "2026-12-24T01:00:00+00:00", "replayed": False}]
+      return res
+    admin_client.rpc.side_effect = rpc
+    video_storage.delete_storage_prefix.side_effect = lambda _p: events.append("delete:videos")
+    avatar_storage.delete_storage_prefix.side_effect = lambda _p: events.append("delete:profile-avatars")
+    archive_storage.delete_storage_prefix.side_effect = lambda _p: events.append("delete:saved-lift-exports")
 
     with (
       patch("app.routes.videos.VideoRepository", return_value=repository),
@@ -1316,18 +1289,116 @@ class VideoRoutesTest(unittest.TestCase):
     ):
       response = delete_account(USER_ID)
 
+    self.assertEqual(events[0], "rpc:begin_private_media_owner_deletion")
     video_storage.delete_storage_paths.assert_called_once()
     deleted_paths = video_storage.delete_storage_paths.call_args.args[0]
     self.assertIn(f"{USER_ID}/uploads/{VIDEO_ID}.mov", deleted_paths)
     self.assertIn(f"{USER_ID}/playback/{VIDEO_ID}.mp4", deleted_paths)
     self.assertIn(f"{USER_ID}/thumbnails/{VIDEO_ID}.jpg", deleted_paths)
     self.assertIn(f"{USER_ID}/exports/{VIDEO_ID}-export.mp4", deleted_paths)
+    video_storage.delete_storage_prefix.assert_called_once_with(f"{USER_ID}/")
     avatar_storage.delete_storage_prefix.assert_called_once_with(f"{USER_ID}/")
     archive_storage.delete_storage_prefix.assert_called_once_with(f"{USER_ID}/")
     admin_client.table.assert_called_once_with("profiles")
     admin_client.table.return_value.delete.return_value.eq.assert_called_once_with("id", USER_ID)
     admin_client.auth.admin.delete_user.assert_called_once_with(USER_ID)
     self.assertTrue(response.deleted)
+    self.assertEqual(response.status, "completed")
+    self.assertTrue(response.auth_deleted)
+    self.assertEqual(response.pending_buckets, [])
+
+  def test_delete_account_fence_failure_blocks_all_storage_and_identity_mutation(self) -> None:
+    repository = MagicMock()
+    storage = MagicMock()
+    admin_client = MagicMock()
+    admin_client.rpc.return_value.execute.side_effect = RuntimeError("db unavailable")
+    with (
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", return_value=storage),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
+      self.assertRaises(HTTPException) as raised,
+    ):
+      delete_account(USER_ID)
+    self.assertEqual(raised.exception.status_code, 503)
+    storage.delete_storage_prefix.assert_not_called()
+    admin_client.table.assert_not_called()
+    admin_client.auth.admin.delete_user.assert_not_called()
+
+  def test_delete_account_storage_failure_returns_202_pending_reconciliation(self) -> None:
+    repository = MagicMock()
+    repository.list_user_videos.return_value = []
+    video_storage = MagicMock()
+    video_storage.delete_storage_prefix.side_effect = RuntimeError("videos unavailable")
+    avatar_storage = MagicMock()
+    archive_storage = MagicMock()
+    archive_storage.delete_storage_prefix.side_effect = RuntimeError("archives unavailable")
+    admin_client = MagicMock()
+    admin_client.rpc.return_value.execute.return_value.data = [
+      {"deleting_at": "2026-12-24T01:00:00+00:00", "replayed": True}
+    ]
+    with (
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", side_effect=[video_storage, avatar_storage, archive_storage]),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
+      self.assertLogs("app.routes.videos", level="WARNING") as logs,
+    ):
+      response = delete_account(USER_ID)
+    self.assertEqual(response.status_code, 202)
+    import json
+    body = json.loads(response.body)
+    self.assertFalse(body["deleted"])
+    self.assertEqual(body["status"], "pending_orphan_reconciliation")
+    self.assertTrue(body["replayed"])
+    self.assertEqual(body["pending_buckets"], ["videos", "saved-lift-exports"])
+    self.assertFalse(body["auth_deleted"])
+    avatar_storage.delete_storage_prefix.assert_called_once_with(f"{USER_ID}/")
+    admin_client.table.assert_not_called()
+    admin_client.auth.admin.delete_user.assert_not_called()
+    self.assertTrue(any("event=account_deletion_pending_orphan_reconciliation" in line for line in logs.output))
+
+  def test_delete_account_treats_auth_404_as_idempotent_and_other_auth_errors_as_503(self) -> None:
+    repository = MagicMock()
+    repository.list_user_videos.return_value = []
+    storage = MagicMock()
+    admin_client = MagicMock()
+    admin_client.rpc.return_value.execute.return_value.data = [
+      {"deleting_at": "2026-12-24T01:00:00+00:00", "replayed": True}
+    ]
+    not_found = RuntimeError("User not found")
+    setattr(not_found, "status", 404)
+    admin_client.auth.admin.delete_user.side_effect = not_found
+    with (
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", return_value=storage),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
+    ):
+      response = delete_account(USER_ID)
+    self.assertTrue(response.deleted)
+    self.assertEqual(response.status, "completed")
+    self.assertTrue(response.auth_deleted)
+
+    admin_client.auth.admin.delete_user.side_effect = RuntimeError("auth gateway down")
+    with (
+      patch("app.routes.videos.VideoRepository", return_value=repository),
+      patch("app.routes.videos.StorageService", return_value=storage),
+      patch("app.routes.videos.get_supabase_admin_client", return_value=admin_client),
+      self.assertRaises(HTTPException) as raised,
+    ):
+      delete_account(USER_ID)
+    self.assertEqual(raised.exception.status_code, 503)
+
+  def test_private_mode_legacy_playback_route_refuses_to_open_storage(self) -> None:
+    with (
+      patch("app.routes.videos.get_settings") as route_settings,
+      patch("app.routes.videos.VideoRepository") as repository,
+      patch("app.routes.videos.StorageService") as storage,
+      self.assertRaises(HTTPException) as denied,
+    ):
+      route_settings.return_value.private_media_enabled = True
+      get_video_playback_url(VIDEO_ID, USER_ID)
+    self.assertEqual(denied.exception.status_code, 409)
+    repository.assert_not_called()
+    storage.assert_not_called()
 
   def test_playback_url_signs_video_only_on_demand(self) -> None:
     repository = MagicMock()
@@ -1589,84 +1660,6 @@ class VideoRoutesTest(unittest.TestCase):
       SaveVideoRequest(performed_reps=2, load_value=225)
     with self.assertRaises(ValidationError):
       SaveVideoRequest(performed_reps=2, load_unit="lb")
-
-  def test_discard_deletes_storage_and_marks_row_discarded(self) -> None:
-    repository = MagicMock()
-    repository.require_owned_video.return_value = {
-      "id": str(VIDEO_ID),
-      "user_id": USER_ID,
-      "storage_path": f"{USER_ID}/uploads/{VIDEO_ID}.mov",
-      "playback_path": f"{USER_ID}/playback/{VIDEO_ID}-h264-720p-v1.mp4",
-      "original_storage_path": f"{USER_ID}/uploads/{VIDEO_ID}.mov",
-      "thumbnail_path": f"{USER_ID}/thumbnails/{VIDEO_ID}-thumb-v3.jpg",
-    }
-    storage = MagicMock()
-    jobs = MagicMock()
-
-    with (
-      patch("app.routes.videos.VideoRepository", return_value=repository),
-      patch("app.routes.videos.AnalysisJobRepository", return_value=jobs),
-      patch("app.routes.videos.StorageService", return_value=storage),
-    ):
-      response = discard_video(VIDEO_ID, USER_ID)
-
-    storage.delete_storage_path.assert_any_call(f"{USER_ID}/uploads/{VIDEO_ID}.mov")
-    storage.delete_storage_path.assert_any_call(f"{USER_ID}/playback/{VIDEO_ID}-h264-720p-v1.mp4")
-    storage.delete_storage_path.assert_any_call(f"{USER_ID}/thumbnails/{VIDEO_ID}-thumb-v3.jpg")
-    storage.list_storage_prefix.assert_called_once_with(f"{USER_ID}/exports/{VIDEO_ID}-")
-    storage.delete_storage_prefix.assert_not_called()
-    jobs.cancel_for_video.assert_called_once_with(str(VIDEO_ID))
-    repository.mark_discarded.assert_called_once_with(str(VIDEO_ID))
-    repository.delete_video_with_analysis.assert_not_called()
-    self.assertTrue(response.discarded)
-
-  def test_discard_skips_storage_paths_outside_user_folder(self) -> None:
-    repository = MagicMock()
-    repository.require_owned_video.return_value = {
-      "id": str(VIDEO_ID),
-      "user_id": USER_ID,
-      "storage_path": f"{USER_ID}/uploads/{VIDEO_ID}.mov",
-      "playback_path": f"other-user/playback/{VIDEO_ID}.mp4",
-      "thumbnail_path": f"other-user/thumbnails/{VIDEO_ID}.jpg",
-    }
-    storage = MagicMock()
-    storage.list_storage_prefix.return_value = []
-    jobs = MagicMock()
-
-    with (
-      patch("app.routes.videos.VideoRepository", return_value=repository),
-      patch("app.routes.videos.AnalysisJobRepository", return_value=jobs),
-      patch("app.routes.videos.StorageService", return_value=storage),
-    ):
-      response = discard_video(VIDEO_ID, USER_ID)
-
-    storage.delete_storage_path.assert_called_once_with(f"{USER_ID}/uploads/{VIDEO_ID}.mov")
-    jobs.cancel_for_video.assert_called_once_with(str(VIDEO_ID))
-    repository.mark_discarded.assert_called_once_with(str(VIDEO_ID))
-    self.assertTrue(response.discarded)
-
-  def test_discard_stops_when_job_cancellation_is_unavailable(self) -> None:
-    repository = MagicMock()
-    repository.require_owned_video.return_value = {
-      "id": str(VIDEO_ID),
-      "user_id": USER_ID,
-      "storage_path": f"{USER_ID}/uploads/{VIDEO_ID}.mov",
-    }
-    jobs = MagicMock()
-    jobs.cancel_for_video.side_effect = RuntimeError("queue unavailable")
-    storage = MagicMock()
-
-    with (
-      patch("app.routes.videos.VideoRepository", return_value=repository),
-      patch("app.routes.videos.AnalysisJobRepository", return_value=jobs),
-      patch("app.routes.videos.StorageService", return_value=storage),
-      self.assertRaises(HTTPException) as raised,
-    ):
-      discard_video(VIDEO_ID, USER_ID)
-
-    self.assertEqual(raised.exception.status_code, 503)
-    storage.delete_storage_path.assert_not_called()
-    repository.mark_discarded.assert_not_called()
 
   def test_mark_upload_failed_deletes_owned_storage_and_marks_failed(self) -> None:
     repository = MagicMock()
