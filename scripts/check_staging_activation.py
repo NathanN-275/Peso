@@ -75,15 +75,14 @@ def read(path):
 
 DEFAULT_STAGING_API_URL = "https://api-staging.usepeso.com"
 HOST_PATTERN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
-# This candidate has no reviewed Git commit or installed recovery image.
-# Do not turn an old artifact SHA or an untrusted receipt into a release pin.
-REVIEWED_REHEARSAL_SHA = None
+# Reviewed Option A isolated health-only rehearsal API baseline (2026-12-26).
+# Bootstrap deploy passed /health in 44.1s and was immediately suspended.
+REVIEWED_REHEARSAL_SHA = "ac26233abe8e80d0033b4b19190f256b4e5b05b8"
 # Independently reviewed (source_sha, deploy_id) of the suspended recovery API.
-REVIEWED_API_RECOVERY = None
-# Optional Option A overrides for a separate isolated health-only rehearsal API.
-# Leave both None when validating the default staging API binding.
-REVIEWED_REHEARSAL_API_HOST = None
-REVIEWED_REHEARSAL_API_SERVICE_ID = None
+REVIEWED_API_RECOVERY = ("ac26233abe8e80d0033b4b19190f256b4e5b05b8", "dep-dcnjtstckfvc73e6e83g")
+# Option A overrides for the separate isolated health-only rehearsal API.
+REVIEWED_REHEARSAL_API_HOST = "api-staging-rehearsal.usepeso.com"
+REVIEWED_REHEARSAL_API_SERVICE_ID = "srv-dcnjtsdckfvc73e6e6og"
 
 # All staging API deployment sources through 2026-12-23 lack the staging module.
 # An unlisted SHA still requires independent artifact and configuration review.
