@@ -11,6 +11,17 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 // Immutable occurrence pins, not a prefix/rule/file allowlist. Any byte change
 // requires review; never reconstruct these pins from the current source.
 const REVIEWED_OCCURRENCES = [
+  // Public Render service ID for Option A isolated staging rehearsal API (2026-12-26).
+  {
+    "file": "scripts/check_staging_activation.py",
+    "line": 85,
+    "startColumn": 2,
+    "endColumn": 63,
+    "fileSha256": "38e8078bae5e00cb4e6eb97a108f34791cba0ba7bc21153a878a4d1fc5ae5a24",
+    "lineSha256": "892739173a9f2c19bfced4929f090e3bd496479d5ee47b2bf93a446b0e810945",
+    "redactedMatch": "REVIEWED_REHEARSAL_API_SERVICE_ID = \"REDACTED\"",
+    "classification": "reviewed-public-resource-id"
+  },
   // Nathan approved this exact public widget fingerprint on November 17, 2026.
   {
     "file": "config/staging-web-release-binding.json",
