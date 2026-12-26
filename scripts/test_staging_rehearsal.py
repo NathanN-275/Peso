@@ -10,6 +10,8 @@ class Rehearsal(unittest.TestCase):
         self.plan, self.held = fixture()
         self.plan.update(scope="api-only")
         self.enterContext(patch.object(api_only, "REVIEWED_REHEARSAL_SHA", self.plan["source_sha"]))
+        self.enterContext(patch.object(api_only, "REVIEWED_REHEARSAL_API_HOST", None))
+        self.enterContext(patch.object(api_only, "REVIEWED_REHEARSAL_API_SERVICE_ID", None))
         self.pin_recovery()
         self.held["services"]["api"]["docker_command"] = api_only.REHEARSAL_COMMAND
         self.plan["rollback"]["api"]["docker_command"] = api_only.REHEARSAL_COMMAND
