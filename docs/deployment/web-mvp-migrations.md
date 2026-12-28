@@ -14,7 +14,7 @@ The four Phase 3 migrations extend that baseline to 56 files. The manifest
 selects 55 files, records the exact Azure exclusion, preserves the observed
 21 hosted version/name pairs and lists the ordered 34 pending files. The evidence
 base identifies the original history. Verify the full catalog against
-`f59c0a0f9263747dcf646cb813e625c0762845a1` and repeat the rehearsal before rollout.
+`33850ca00914e981f45ab619654a9e457606a583` and repeat the rehearsal before rollout.
 
 Run the local preparer with a read-only history snapshot and a new destination
 outside the source checkout:

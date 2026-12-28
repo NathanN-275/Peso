@@ -60,7 +60,7 @@ LOCK_MIGRATION = "20261228000200_account_access_lock.sql"
 PHASE_THREE = {
   "20261223000100_account_deletion_phase_one.sql": "792cd61fbd25352d057f152b86aac33bdccb5476d03031467ae67aa47e63ed98",
   "20261224000100_account_deletion_option_b_settlement.sql": "0aef3f83546a10b3894a7184c5cca45c8e394873eb6cbaba000634a01e15a43c",
-  SESSION_REPLACEMENT: "9818736cdf16c6189d12f53b321e3ebfc6153cb7015db5e3858b97376115b67a",
+  SESSION_REPLACEMENT: "aef6d65f3f7492de9bdbcd8feb1ff737fb5ab89d1a9e12e066a86fbdacca7d07",
   LOCK_MIGRATION: "0c366bd4212941b5b7820ec5bf64f84bdc628fa434e25562e9f49555905477f2"
 }
 ACCOUNT_FUNCTIONS = {"public.accept_account_deletion", "public.record_account_deletion_observation",

@@ -211,6 +211,6 @@ test('staging zero-pending preview never runs on PRs or reads the secret in setu
   assert.equal(check.env.STAGING_LEDGER_READBACK_DB_URL, '${{ secrets.STAGING_LEDGER_READBACK_DB_URL }}');
   assert.deepEqual(raw.match(/\$\{\{\s*secrets\.[^}]+\}\}/g), ['${{ secrets.STAGING_LEDGER_READBACK_DB_URL }}']);
   assert.match(check.run, /python3 -B scripts\/staging_migration_preview\.py/);
-  assert.match(check.run, /--source f59c0a0f9263747dcf646cb813e625c0762845a1/);
+  assert.match(check.run, /--source 33850ca00914e981f45ab619654a9e457606a583/);
   assert.doesNotMatch(raw, /upload-artifact|supabase db push|\|\s*tee|RENDER_API_KEY|set -x/);
 });

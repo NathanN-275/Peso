@@ -13,6 +13,11 @@ create table auth.users (
   banned_until timestamptz,
   deleted_at timestamptz
 );
+create table auth.mfa_factors (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  status text not null
+);
+alter table auth.mfa_factors enable row level security;
 create table auth.sessions (
   id uuid primary key,
   user_id uuid not null references auth.users(id) on delete cascade,
@@ -37,5 +42,5 @@ create index refresh_tokens_session_id_idx on auth.refresh_tokens(session_id);
 alter table auth.users enable row level security;
 alter table auth.sessions enable row level security;
 alter table auth.refresh_tokens enable row level security;
-revoke all on auth.users, auth.sessions, auth.refresh_tokens from public, anon, authenticated, service_role, unrelated_caller;
+revoke all on auth.mfa_factors, auth.users, auth.sessions, auth.refresh_tokens from public, anon, authenticated, service_role, unrelated_caller;
 grant usage on schema auth, public to anon, authenticated, service_role, unrelated_caller;

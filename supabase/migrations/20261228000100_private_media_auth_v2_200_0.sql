@@ -10,13 +10,13 @@
 -- Recheck deployed Auth before granting access to private media.
 --
 begin;
-
 create or replace function public.private_media_session_is_live(p_user_id uuid, p_session_id uuid)
 returns boolean
 language plpgsql
 volatile
 security definer
 set search_path = ''
+set row_security = off
 as $$
 declare
   v_now timestamptz := pg_catalog.clock_timestamp();
@@ -34,7 +34,7 @@ begin
       and p.auth_version = 'v2.200.0'
       and p.auth_source_commit = '2732acc2ae3ded09b71f5964decc631b8a2fe6bb'
       and p.timebox_seconds = 0 and p.inactivity_timeout_seconds = 0
-      and p.single_per_user is false and p.allow_low_aal_seconds = 0
+      and p.single_per_user is false and p.allow_low_aal_seconds = 900
       and p.refresh_rotation_enabled is true
       and p.refresh_reuse_interval_seconds = 10 and p.refresh_allow_reuse is false
       and p.refresh_token_algorithm_version in (0, 1, 2)
@@ -56,6 +56,16 @@ begin
     and (s.not_after is null or (pg_catalog.isfinite(s.not_after) and s.not_after > v_now))
     -- Tightened per supabase/auth#2792 (v2.200.0): reject legacy sessions with null aal.
     and s.aal in ('aal1', 'aal2')
+    -- GoTrue v2.200.0 CheckValidity and HighestPossibleAAL. RLS filtering
+    -- must raise rather than make a verified factor look absent.
+    and (
+      s.aal = 'aal2'
+      or v_now <= s.created_at + interval '900 seconds'
+      or not exists (
+        select 1 from auth.mfa_factors as f
+        where f.user_id = s.user_id and f.status = 'verified'
+      )
+    )
     -- OAuth-client sessions need additional client/grant validation; unsupported here.
     and s.oauth_client_id is null and s.scopes is null
     and case

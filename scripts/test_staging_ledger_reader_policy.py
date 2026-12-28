@@ -31,7 +31,7 @@ class StagingLedgerReaderPolicy(unittest.TestCase):
         # dispatch-only source and forbid reuse in any other workflow.
         preview = workflow_dir / "staging-migration-preview.yml"
         self.assertEqual(hashlib.sha256(preview.read_bytes()).hexdigest(),
-                         "8617feceece2fddb17d09d9855de10e3d1f8de59d670d770015871e1d19dfb2b")
+                         "46248dba2a2d0d155ee72894369a94ecd90e2b2eeff0c0de46b5fb8bb8dae5e9")
         self.assertNotIn(binding["pool_user"], preview.read_text())
         for path in workflow_dir.iterdir():
             if path != preview and path.suffix in {".yml", ".yaml"}:
