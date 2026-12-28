@@ -228,7 +228,39 @@ class AccountDeletionPhaseOnePostgresTest(ReceiptContract,unittest.TestCase):
     cls.db_error=cls.psycopg.Error
     with cls.connect(autocommit=True) as c:
       c.execute(CANDIDATE.read_text())
+      cls.preexisting = uuid4()
+      c.execute('select * from public.begin_private_media_owner_deletion(%s)', (cls.preexisting,))
       c.execute(CANDIDATE.with_name('20261224000100_account_deletion_option_b_settlement.sql').read_text())
+
+  def test_fence_queues_each_bucket_before_storage_and_replays_without_duplicates(self):
+    fence = 'select * from public.begin_private_media_owner_deletion(%s)'
+    queue = """select reconciliation_id, bucket, status from public.account_deletion_reconciliation_queue
+      where user_id=%s order by bucket"""
+    self.assertEqual(len(self.rows(queue, (self.preexisting,), 'service_role')), 3)
+    self.rows(fence, (self.a,), 'service_role')
+    pending = self.rows(queue, (self.a,), 'service_role')
+    self.assertEqual([row['bucket'] for row in pending], ['profile-avatars', 'saved-lift-exports', 'videos'])
+    self.assertTrue(all(row['status'] == 'pending_orphan_reconciliation' for row in pending))
+    self.assertEqual(self.rows(queue, (self.b,), 'service_role'), [])
+    self.rows(fence, (self.a,), 'service_role')
+    self.accept()
+    self.assertEqual(self.rows(queue, (self.a,), 'service_role'), pending)
+    retry = self.rows("select public.enqueue_account_deletion_reconciliation(%s, 'videos') as id",
+                      (self.a,), 'service_role')
+    self.assertEqual(retry[0]['id'], pending[-1]['reconciliation_id'])
+    for role in ('anon', 'authenticated'):
+      with self.assertRaises(self.db_error):
+        self.rows(queue, (self.a,), role)
+
+  def test_receipt_fence_queues_atomically(self):
+    query = 'select bucket from public.account_deletion_reconciliation_queue where user_id=%s'
+    with self.connect() as c:
+      c.execute('set local role service_role')
+      c.execute(ACCEPT, (self.a, self.request, self.proof))
+      self.assertEqual(len(c.execute(query, (self.a,)).fetchall()), 3)
+      c.rollback()
+    self.assertEqual(self.rows(query, (self.a,)), [])
+    self.assertIsNone(self.state(self.a)['deleting_at'])
 
   def test_settlement_requires_complete_immutable_evidence(self):
     self.seed_history(self.a, self.attempt)
