@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Platform,
   Pressable,
@@ -121,7 +122,7 @@ export default function SettingsScreen({
   onManageSavedVideos,
   onAccountDeleted,
 }: SettingsScreenProps) {
-  const { session, user, mediaSessionKey, signOut } = useAuth();
+  const { session, user, mediaSessionKey, signOut, lockDeletedAccount, recheckAccountAccess } = useAuth();
   const mounted = useRef(true);
   const profileImageAbort = useRef<AbortController | null>(null);
   const currentSessionKey = useRef(mediaSessionKey);
@@ -413,7 +414,7 @@ export default function SettingsScreen({
   };
 
   const handleDeleteAccount = async () => {
-    if (!session?.access_token || deleteConfirmation !== DELETE_CONFIRMATION_TEXT) {
+    if (deletingAccount || !session?.access_token || deleteConfirmation !== DELETE_CONFIRMATION_TEXT) {
       return;
     }
 
@@ -421,15 +422,19 @@ export default function SettingsScreen({
     clearMessages();
 
     try {
-      await deleteAccount(session.access_token);
+      const result = await deleteAccount(session.access_token);
+      const pending = result.status === 'pending_orphan_reconciliation' || !result.deleted;
+      lockDeletedAccount();
+      if (pending) Alert.alert('Account locked', 'Cleanup is still pending. For help, email support@usepeso.com.');
       try {
         await signOut();
       } catch {
-        // Deleted auth users may already be invalidated by the backend.
+        return;
       }
       setDeleteDialogVisible(false);
-      onAccountDeleted?.();
+      if (!pending) onAccountDeleted?.();
     } catch (error) {
+      recheckAccountAccess();
       setErrorMessage(error instanceof Error ? error.message : 'Unable to delete account.');
     } finally {
       setDeletingAccount(false);
@@ -669,6 +674,7 @@ export default function SettingsScreen({
           <View style={styles.deleteOverlay} accessibilityViewIsModal>
             <Pressable
               accessibilityLabel="Close delete account confirmation"
+              disabled={deletingAccount}
               onPress={() => setDeleteDialogVisible(false)}
               style={StyleSheet.absoluteFill}
             />

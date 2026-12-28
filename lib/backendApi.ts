@@ -890,6 +890,11 @@ export async function deleteSavedLifts(liftIds: string[], accessToken: string) {
   });
 }
 
+export async function checkAccountAccess(accessToken: string, userId: string) {
+  const result = await requestJson<{ user_id: string }>('/account/access', accessToken);
+  if (result.user_id !== userId) throw new Error('Unable to verify account access.');
+}
+
 export type AccountDeleteResult = {
   deleted: boolean;
   status?: 'completed' | 'pending_orphan_reconciliation';

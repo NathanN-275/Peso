@@ -232,6 +232,38 @@ class AccountDeletionPhaseOnePostgresTest(ReceiptContract,unittest.TestCase):
       c.execute('select * from public.begin_private_media_owner_deletion(%s)', (cls.preexisting,))
       c.execute(CANDIDATE.with_name('20261224000100_account_deletion_option_b_settlement.sql').read_text())
 
+      # Model client read grants absent from the minimal revocation fixture.
+      c.execute("""
+        alter table public.videos enable row level security;
+        alter table public.analysis_results enable row level security;
+        grant select on public.videos, public.analysis_results to authenticated;
+        create policy fixture_video_owner on public.videos for select to authenticated using (user_id=auth.uid());
+        create policy fixture_analysis_owner on public.analysis_results for select to authenticated
+          using (exists (select 1 from public.videos v where v.id=video_id and v.user_id=auth.uid()));
+      """)
+      c.execute(CANDIDATE.with_name('20261228000200_account_access_lock.sql').read_text())
+
+  def test_existing_client_identity_loses_direct_access_only_for_fenced_owner(self):
+    for owner in (self.a, self.b):
+      self.rows('insert into auth.users(id) values (%s)', (owner,))
+      self.rows('insert into public.profiles(id) values (%s)', (owner,))
+      self.rows("insert into storage.objects(bucket_id,name) values ('videos',%s)", (f'{owner}/clip.mp4',))
+      video = database.VideoRevocationPostgresTest.video(self, owner)
+      self.rows('insert into public.analysis_results(video_id) values (%s)', (video,))
+
+    def visible(owner):
+      with self.connect() as c:
+        c.execute("set local role authenticated")
+        c.execute("select set_config('request.jwt.claim.sub',%s,true)", (str(owner),))
+        return [c.execute(f'select count(*) as n from {table}').fetchone()['n']
+                for table in ('public.profiles', 'public.videos', 'public.analysis_results', 'storage.objects')]
+
+    self.assertEqual(visible(self.a), [1, 1, 1, 1])
+    self.accept()
+    self.assertEqual(visible(self.a), [0, 0, 0, 0])
+    self.assertEqual(visible(self.b), [1, 1, 1, 1])
+    self.assertEqual(len(self.rows('select id from storage.objects where name=%s', (f'{self.a}/clip.mp4',), 'service_role')), 1)
+
   def test_fence_queues_each_bucket_before_storage_and_replays_without_duplicates(self):
     fence = 'select * from public.begin_private_media_owner_deletion(%s)'
     queue = """select reconciliation_id, bucket, status from public.account_deletion_reconciliation_queue

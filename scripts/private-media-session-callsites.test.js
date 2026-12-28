@@ -181,7 +181,11 @@ function nodes(tree) {
   return [tree, ...(Array.isArray(children) ? children : [children]).flatMap(nodes)];
 }
 
-function contextFixture(overrides = {}) {
+class BackendHttpError extends Error {
+  constructor(status) { super(); this.status = status; }
+}
+
+function contextFixture(overrides = {}, checkAccountAccess = async () => {}) {
   let snapshot = ready(A); const listeners = new Set(); const profile = []; const waits = []; const accountUpdates = [];
   const callbacks = { async signInWithPassword() { return { data: { session: B }, error: null }; },
     async signUp() { return { data: { session: B, user: B.user }, error: null }; },
@@ -197,6 +201,7 @@ function contextFixture(overrides = {}) {
     ...overrides };
   const publish = (next) => { snapshot = next; for (const fn of listeners) fn(next); };
   const h = reactHarness('context/AuthContext.tsx', { '../lib/supabase': controller,
+    '../lib/backendApi': { checkAccountAccess, BackendHttpError },
     '../lib/privateMediaLogout': { getPrivateMediaSessionKey: (token) => token ?? null },
     '../lib/profile': { async ensureOwnProfile(user, token) { profile.push([user, token]); } } });
   return { ...h, publish, profile, waits, accountUpdates, controller, value: () => h.render().props.value };
@@ -211,6 +216,33 @@ test('AuthContext publishes one accepted stream and initializes profiles only fo
   assert.equal(f.value().session, null);
   f.publish(ready(B, 4)); await tick();
   assert.equal(f.value().session, B); assert.deepEqual(f.profile.at(-1), [B.user, B.access_token]);
+});
+
+test('locked or unavailable accounts never mount application children or initialize profiles', async () => {
+  for (const status of [423, 403, 503]) {
+    const f = contextFixture({}, async () => { throw new BackendHttpError(status); });
+    const hasApp = () => nodes(f.render()).some(n => n.props?.children === 'application-children');
+    assert.equal(hasApp(), false);
+    f.effects(); await tick();
+    assert.equal(hasApp(), false);
+    assert.deepEqual(f.profile, []);
+    assert.ok(nodes(f.render()).some(n => n.props?.children === (status === 423 ? 'Account locked' : 'Account check unavailable')));
+  }
+});
+
+test('late account checks cannot unlock a deleted owner or a different session', async () => {
+  const gate = deferred();
+  const f = contextFixture({}, token => token === A.access_token ? gate.promise : Promise.reject(new BackendHttpError(423)));
+  f.render(); f.effects(); await tick();
+  f.publish(ready(B, 2)); await tick();
+  gate.resolve(); await tick();
+  assert.deepEqual(f.profile, []);
+  assert.ok(nodes(f.render()).some(n => n.props?.children === 'Account locked'));
+  const active = contextFixture();
+  active.render(); active.effects(); await tick();
+  active.value().lockDeletedAccount();
+  active.publish(ready(A, 3, 'TOKEN_REFRESHED')); await tick();
+  assert.ok(nodes(active.render()).some(n => n.props?.children === 'Account locked'));
 });
 
 test('queued profile initialization cannot run after its accepted generation is suspended', async () => {

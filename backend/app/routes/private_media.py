@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 
-from ..services.auth import VerifiedAuthContext, get_current_auth_context
+from ..services.auth import VerifiedAuthContext, get_current_auth_context, get_revocation_auth_context
 from ..services.config import get_settings
 from ..services.private_media import PrivateMediaService, VIDEO_ASSETS
 from ..services.private_media_stream import PrivateMediaStreamError, private_media_response
@@ -190,7 +190,7 @@ def accept_incoming_media(payload: MediaAcceptanceRequest, request: Request, set
 
 @router.post('/session-replacement')
 def revoke_replaced_media(payload: MediaLogoutRequest, request: Request, settings=Depends(_enabled_settings),
-                          context: VerifiedAuthContext = Depends(get_current_auth_context)):
+                          context: VerifiedAuthContext = Depends(get_revocation_auth_context)):
   _revocation_transport(payload, request, settings)
   service = PrivateMediaService()
   receipt = service.revoke_local_session(context)
@@ -199,7 +199,7 @@ def revoke_replaced_media(payload: MediaLogoutRequest, request: Request, setting
 
 @router.post('/logout')
 def revoke_global_media(payload: MediaLogoutRequest, request: Request, settings=Depends(_enabled_settings),
-                        context: VerifiedAuthContext = Depends(get_current_auth_context)):
+                        context: VerifiedAuthContext = Depends(get_revocation_auth_context)):
   _revocation_transport(payload, request, settings)
   service = PrivateMediaService()
   receipt = service.revoke_global_session(context)
@@ -218,7 +218,7 @@ def _v2_revocation_response(payload: BrowserMediaLogoutRequest, context: Verifie
 
 @router.post('/v2/session-replacement')
 def revoke_replaced_browser_media(payload: BrowserMediaLogoutRequest, request: Request, settings=Depends(_enabled_settings),
-                                  context: VerifiedAuthContext = Depends(get_current_auth_context)):
+                                  context: VerifiedAuthContext = Depends(get_revocation_auth_context)):
   _browser_host(request, settings)
   service = PrivateMediaService()
   return _v2_revocation_response(payload, context, service, service.revoke_local_session(context))
@@ -226,7 +226,7 @@ def revoke_replaced_browser_media(payload: BrowserMediaLogoutRequest, request: R
 
 @router.post('/v2/logout')
 def revoke_global_browser_media(payload: BrowserMediaLogoutRequest, request: Request, settings=Depends(_enabled_settings),
-                                context: VerifiedAuthContext = Depends(get_current_auth_context)):
+                                context: VerifiedAuthContext = Depends(get_revocation_auth_context)):
   _browser_host(request, settings)
   service = PrivateMediaService()
   return _v2_revocation_response(payload, context, service, service.revoke_global_session(context), all_sessions=True)

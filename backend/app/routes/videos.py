@@ -35,7 +35,7 @@ from ..services.analyzed_video_exports import (
 from ..services.analysis_trace import get_analysis_trace_service
 from ..services.analysis_job_repository import AnalysisJobRepository
 from ..services.phase_timing import video_phase_timing
-from ..services.auth import get_current_user_id
+from ..services.auth import get_current_user_id, get_deletion_user_id
 from ..services.config import get_settings
 from ..services.saved_lift_exports import ARCHIVE_BUCKET, SavedLiftExportService
 from ..services.supabase_client import get_supabase_admin_client
@@ -927,13 +927,18 @@ def _delete_account_video_storage(user_id: str, repository: VideoRepository, sto
   storage.delete_storage_prefix(f"{user_id}/")
 
 
+@router.get("/account/access")
+def account_access(user_id: str = Depends(get_current_user_id)):
+  return JSONResponse({"user_id": user_id}, headers={"Cache-Control": "no-store"})
+
+
 @router.delete(
   "/account",
   response_model=AccountDeleteResponse,
   responses={202: {"model": AccountDeleteResponse}},
 )
 def delete_account(
-  user_id: str = Depends(get_current_user_id),
+  user_id: str = Depends(get_deletion_user_id),
 ):
   repository = VideoRepository()
   client = get_supabase_admin_client()

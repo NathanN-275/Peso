@@ -21,9 +21,12 @@ test('Web Settings includes typed-DELETE account deletion with locked-state and 
   assert.match(webApp, /accessibilityLabel="Type DELETE to confirm account deletion"/);
   assert.match(webApp, /editable=\{!deletingAccount\}/);
   assert.match(webApp, /disabled=\{!deleteConfirmed \|\| deletingAccount \|\| !session\?\.access_token\}/);
-  assert.match(webApp, /Your account is locked and queued for final cleanup/);
+  assert.match(webApp, /Your account is locked. Cleanup is still pending/);
   assert.match(webApp, /Unable to finish deleting your account right now/);
-  assert.match(webApp, /Account deletion already succeeded; proceed to login so stale UI clears/);
+  for (const source of [webApp, fs.readFileSync(path.join(root, 'src/screens/SettingsScreen.tsx'), 'utf8')]) {
+    assert.match(source, /await deleteAccount\(session.access_token\);[^}]+lockDeletedAccount\(\);[^}]+await signOut\(\)/);
+    assert.match(source, /recheckAccountAccess\(\)/);
+  }
 });
 
 test('Web Settings does not leave delete button enabled during sign-out or active deletion', () => {
