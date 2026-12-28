@@ -221,7 +221,7 @@
     },
     {
       "file": "20261228000100_private_media_auth_v2_200_0.sql",
-      "sha256": "9818736cdf16c6189d12f53b321e3ebfc6153cb7015db5e3858b97376115b67a"
+      "sha256": "aef6d65f3f7492de9bdbcd8feb1ff737fb5ab89d1a9e12e066a86fbdacca7d07"
     },
     {
       "file": "20261228000200_account_access_lock.sql",
