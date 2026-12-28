@@ -28,3 +28,15 @@ paths = [
 regexes = [
   '''^REVIEWED_REHEARSAL_API_SERVICE_ID = "srv-dcnjtsdckfvc73e6e6og"$''',
 ]
+
+[[allowlists]]
+description = "Reviewed public GoTrue v2.200.0 release commit revision in candidate migration; raw source scanning still applies immutable occurrence pins."
+targetRules = ["generic-api-key"]
+matchCondition = "AND"
+regexTarget = "line"
+paths = [
+  '''^supabase/candidates/20261228000100_private_media_auth_v2_200_0\.sql$''',
+]
+regexes = [
+  '''^      and p\.auth_source_commit = '\x32\x37\x33\x32\x61\x63\x63\x32\x61\x65\x33\x64\x65\x64\x30\x39\x62\x37\x31\x66\x35\x39\x36\x34\x64\x65\x63\x63\x36\x33\x31\x62\x38\x61\x32\x66\x65\x36\x62\x62'$''',
+]
