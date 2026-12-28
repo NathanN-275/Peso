@@ -226,7 +226,25 @@ class AccountDeletionPhaseOnePostgresTest(ReceiptContract,unittest.TestCase):
     require_disposable_native(database.DATABASE_URL,os.environ)
     avatar.AvatarWritesPostgresTest.setUpClass.__func__(cls)
     cls.db_error=cls.psycopg.Error
-    with cls.connect(autocommit=True) as c: c.execute(CANDIDATE.read_text())
+    with cls.connect(autocommit=True) as c:
+      c.execute(CANDIDATE.read_text())
+      c.execute(CANDIDATE.with_name('20261224000100_account_deletion_option_b_settlement.sql').read_text())
+
+  def test_settlement_requires_complete_immutable_evidence(self):
+    self.seed_history(self.a, self.attempt)
+    self.accept()
+    for ledger in ('write_attempts', 'generated_writes', 'avatar_writes'):
+      with self.subTest(ledger=ledger):
+        update = f"""update public.private_media_{ledger} set settled_at=clock_timestamp(),
+          settlement_kind=%s, provider_receipt_ref='fixture' where attempt_id=%s returning settlement_kind"""
+        with self.assertRaises(self.db_error) as failure:
+          self.rows(update, (None, self.attempt), 'service_role')
+        self.assertEqual(failure.exception.sqlstate, '55000')
+        result = self.rows(update, ('deleted_verified', self.attempt), 'service_role')
+        self.assertEqual(result, [dict(settlement_kind='deleted_verified')])
+        with self.assertRaises(self.db_error) as failure:
+          self.rows(update, ('manual_disposition', self.attempt), 'service_role')
+        self.assertEqual(failure.exception.sqlstate, '55000')
 
   def rows(self,query,args=(),role=None):
     with self.connect() as c:

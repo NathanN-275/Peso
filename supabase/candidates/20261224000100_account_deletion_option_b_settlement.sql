@@ -60,6 +60,7 @@ alter table public.private_media_write_attempts
     or (
       settled_at is not null
       and pg_catalog.isfinite(settled_at)
+      and settlement_kind is not null
       and settlement_kind in ('deleted_verified', 'orphan_reconciled', 'manual_disposition')
       and provider_receipt_ref is not null
       and pg_catalog.btrim(provider_receipt_ref) <> ''
@@ -76,6 +77,7 @@ alter table public.private_media_generated_writes
     or (
       settled_at is not null
       and pg_catalog.isfinite(settled_at)
+      and settlement_kind is not null
       and settlement_kind in ('deleted_verified', 'orphan_reconciled', 'manual_disposition')
       and provider_receipt_ref is not null
       and pg_catalog.btrim(provider_receipt_ref) <> ''
@@ -92,6 +94,7 @@ alter table public.private_media_avatar_writes
     or (
       settled_at is not null
       and pg_catalog.isfinite(settled_at)
+      and settlement_kind is not null
       and settlement_kind in ('deleted_verified', 'orphan_reconciled', 'manual_disposition')
       and provider_receipt_ref is not null
       and pg_catalog.btrim(provider_receipt_ref) <> ''
@@ -160,6 +163,7 @@ begin
       if old.settled_at is not null or old.settlement_kind is not null or old.provider_receipt_ref is not null
          or new.settled_at is null or not pg_catalog.isfinite(new.settled_at)
          or new.settled_at<new.created_at or new.settled_at>pg_catalog.clock_timestamp()
+         or new.settlement_kind is null
          or new.settlement_kind not in ('deleted_verified','orphan_reconciled','manual_disposition')
          or new.provider_receipt_ref is null or pg_catalog.btrim(new.provider_receipt_ref)='' then
         raise exception 'External-write settlement is one-way and requires verified evidence.' using errcode='55000';
@@ -217,6 +221,7 @@ begin
       if old.settled_at is not null or old.settlement_kind is not null or old.provider_receipt_ref is not null
          or new.settled_at is null or not pg_catalog.isfinite(new.settled_at)
          or new.settled_at<new.created_at or new.settled_at>pg_catalog.clock_timestamp()
+         or new.settlement_kind is null
          or new.settlement_kind not in ('deleted_verified','orphan_reconciled','manual_disposition')
          or new.provider_receipt_ref is null or pg_catalog.btrim(new.provider_receipt_ref)='' then
         raise exception 'Generated-write settlement is one-way and requires verified evidence.' using errcode='55000';
@@ -268,6 +273,7 @@ as $$ declare v_capacity public.private_media_generated_writes%rowtype; begin
       if old.settled_at is not null or old.settlement_kind is not null or old.provider_receipt_ref is not null
          or new.settled_at is null or not pg_catalog.isfinite(new.settled_at)
          or new.settled_at<new.created_at or new.settled_at>pg_catalog.clock_timestamp()
+         or new.settlement_kind is null
          or new.settlement_kind not in ('deleted_verified','orphan_reconciled','manual_disposition')
          or new.provider_receipt_ref is null or pg_catalog.btrim(new.provider_receipt_ref)='' then
         raise exception 'Avatar write settlement is one-way and requires verified evidence.' using errcode='55000';
