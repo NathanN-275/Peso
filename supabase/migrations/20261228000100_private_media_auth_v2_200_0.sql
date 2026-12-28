@@ -1,14 +1,14 @@
--- LOCAL REVIEW CANDIDATE. Outside supabase/migrations; NOT authorized for hosted apply.
--- Live /auth/v1/health on BOTH peso-staging (iseqgaewjpjcxrndibep) and
--- peso-production (jfgiydtrskpqxyorvvbc) reported GoTrue v2.200.0 on 2026-12-28.
+-- Bind the session decision to the reviewed GoTrue release.
+-- A version change must fail closed until independently attested.
+-- The provider policy remains disabled unless an operator enables it.
 -- Upstream release tag v2.200.0 resolves to commit 2732acc2ae3ded09b71f5964decc631b8a2fe6bb.
 --
--- Before promoting to supabase/migrations/ and updating config/web-mvp-migrations.json:
--- 1. Complete review of GoTrue v2.197.0..v2.200.0 session/OAuth/hook commits
---    (notably #2792 invalidating legacy null-aal sessions, tightened below).
--- 2. Test in disposable PG17 and register exact-occurrence scanner pin if flagged.
--- 3. Populate private_media_provider_policy with finite verified_at/verified_until
---    only after independent live Auth configuration attestation.
+-- Reject null assurance levels even outside MFA step-up.
+-- OAuth client sessions remain unsupported.
+-- Require finite attestation times and the exact configuration below.
+-- Do not populate provider settings from the migration.
+-- Recheck deployed Auth before granting access to private media.
+--
 begin;
 
 create or replace function public.private_media_session_is_live(p_user_id uuid, p_session_id uuid)

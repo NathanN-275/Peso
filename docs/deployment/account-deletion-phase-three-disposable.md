@@ -2,7 +2,7 @@
 
 **Test fixture only.** The adapter lives in `backend/tests/option_b_disposable_adapter.py`;
 its SQL is [a separate candidate](../../supabase/candidates/20261223000200_disposable_option_b_adapter.sql),
-outside the 52 reviewed active migrations. Neither is used by any app route,
+outside the 56 catalog migrations. Neither is used by any app route,
 worker or provider integration. Do not install the fixture into hosted staging
 or production. It does not delete Auth users, profiles, or media.
 

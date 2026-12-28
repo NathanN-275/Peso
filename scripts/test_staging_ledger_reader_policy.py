@@ -31,7 +31,7 @@ class StagingLedgerReaderPolicy(unittest.TestCase):
         # dispatch-only source and forbid reuse in any other workflow.
         preview = workflow_dir / "staging-migration-preview.yml"
         self.assertEqual(hashlib.sha256(preview.read_bytes()).hexdigest(),
-                         "5f740628f5d9d710419ce869fd968fb60f08ec09fb540eab6b87972aeda49ba2")
+                         "8617feceece2fddb17d09d9855de10e3d1f8de59d670d770015871e1d19dfb2b")
         self.assertNotIn(binding["pool_user"], preview.read_text())
         for path in workflow_dir.iterdir():
             if path != preview and path.suffix in {".yml", ".yaml"}:
@@ -64,7 +64,7 @@ class StagingLedgerReaderPolicy(unittest.TestCase):
         self.assertEqual(report, self.policy["expected_synthetic_result"])
         self.assertEqual(report, {
             "evidence": "synthetic_ledger_contract",
-            "matched_rows": 52,
+            "matched_rows": 56,
             "hosted_readback": False,
             "migration_dry_run": False,
             "approval_granted": False,

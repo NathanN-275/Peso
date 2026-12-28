@@ -84,13 +84,13 @@ const REVIEWED_OCCURRENCES = [
     "redactedMatch": "p.auth_source_commit = 'REDACTED'",
     "classification": "reviewed-public-source-revision"
   },
-  // Reviewed public GoTrue v2.200.0 release commit in candidate migration (2026-12-28).
+  // Reviewed public GoTrue v2.200.0 release commit in migration (2026-12-28).
   {
-    "file": "supabase/candidates/20261228000100_private_media_auth_v2_200_0.sql",
+    "file": "supabase/migrations/20261228000100_private_media_auth_v2_200_0.sql",
     "line": 35,
     "startColumn": 12,
     "endColumn": 76,
-    "fileSha256": "68927e003085c0ac4a34ac82420af7a9f996775822623084dc693c40d5a7aa03",
+    "fileSha256": "9818736cdf16c6189d12f53b321e3ebfc6153cb7015db5e3858b97376115b67a",
     "lineSha256": "deca5a5483a204275a616b757aaed5b0d12b88306d74126f7f25e8ed80e056b5",
     "redactedMatch": "p.auth_source_commit = 'REDACTED'",
     "classification": "reviewed-public-source-revision"

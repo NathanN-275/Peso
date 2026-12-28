@@ -17,7 +17,7 @@
   },
   "expected_synthetic_result": {
     "evidence": "synthetic_ledger_contract",
-    "matched_rows": 52,
+    "matched_rows": 56,
     "hosted_readback": false,
     "migration_dry_run": false,
     "approval_granted": false

@@ -20,7 +20,7 @@ def observation():
 class StagingLedgerReadback(unittest.TestCase):
     def test_exact_ordered_catalog_is_only_a_synthetic_ledger_match(self):
         report = reader.verify_observation(ROOT, json.dumps(observation()).encode())
-        self.assertEqual(report, {"evidence": "synthetic_ledger_contract", "matched_rows": 52,
+        self.assertEqual(report, {"evidence": "synthetic_ledger_contract", "matched_rows": 56,
                                   "hosted_readback": False, "migration_dry_run": False,
                                   "approval_granted": False})
 

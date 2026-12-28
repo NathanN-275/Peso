@@ -1,9 +1,8 @@
-# Option B: local receipt/fence candidate
+# Option B receipt and deletion fence
 
-**Status: not a deployment migration.** The reviewed staging catalog still has
-52 files. The SQL lives under [supabase/candidates](../../supabase/candidates/20261223000100_account_deletion_phase_one.sql),
-outside the automatic migration directory. Do not move it, alter the deployed
-catalog, or dispatch any hosted workflow on the strength of these local tests.
+[Phase one](../../supabase/migrations/20261223000100_account_deletion_phase_one.sql)
+is the first of four additions to the 56-file migration catalog. Local tests
+do not authorize a hosted apply or workflow dispatch.
 
 ## Contract
 
@@ -62,15 +61,14 @@ PESO_PGLITE_PACKAGE_ROOT=/absolute/path/to/node_modules/@electric-sql/pglite \
 ```
 
 This adapter loads the underlying repository fixture/migrations, first verifies
-that unmodified main lacks the new RPC, then applies the candidate only to the
+that the pre-Phase 3 fixture lacks the new RPC, then applies the candidate only to the
 in-memory engine. It does not exercise PostgreSQL 17 or multiple connections.
 The native database acceptance suite is
 `backend/tests/test_account_deletion_phase_one_postgres.py`. Run it only
 against a newly created **disposable localhost PostgreSQL 17** test database;
 use its guarded, explicit-opt-in fixture, not a shared development or hosted database. The
-native multi-session tests must pass before promotion. Preserve the existing
-release catalog, security-definer allowlist and disabled feature gates until
-a separate adoption review explicitly covers the two new functions and role.
+native multi-session tests must pass before rollout. Keep feature gates disabled
+until separately approved.
 
 This work changes neither the existing HTTP deletion route nor private-media
 availability. A later phase must verify session denial, other previously
@@ -88,7 +86,7 @@ queue insert rolls back the fence, so the API must still stop before touching
 Storage on any fence failure. Every ticket starts pending, even when the
 request later finishes its visible cleanup.
 
-The staging command requires separate approval to apply the candidates and
+The staging command requires separate approval to apply the migrations and
 run a live test. Use the backend Python environment with the isolated student
 configuration, web-mvp runtime and Supabase Storage. Select one pending
 reconciliation UUID for the disposable test account. The command reads the
@@ -119,9 +117,9 @@ deletion returns HTTP 423 on ordinary bearer routes. A missing or unreadable
 owner returns 503. Verified deletion retries and session revocation stay
 available. Supabase Auth can still issue credentials until identity cleanup.
 
-The separate `20261228000200_account_access_lock.sql` candidate adds restrictive
-policies for direct authenticated requests. Before release, promote and test
-it with the other reviewed candidates. Use two disposable owners, keep an
+The separate `20261228000200_account_access_lock.sql` migration adds restrictive
+policies for direct authenticated requests. Before release, test
+it with the other reviewed migrations. Use two disposable owners, keep an
 existing token for each and verify that only the fenced account loses access.
 Include direct profile, video, analysis and Storage requests. Independently
 check outstanding signed links and already downloaded media. These policies
