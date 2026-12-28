@@ -153,7 +153,7 @@ test('Expo code-signing consumer uses released Forge for certificate and buffer 
   const entry = require.resolve('@expo/code-signing-certificates');
   const consumerRequire = createRequire(entry);
   assert.equal(consumerRequire.resolve('node-forge'), require.resolve('node-forge'));
-  assert.equal(consumerRequire('node-forge/package.json').version, '1.4.2');
+  assert.equal(consumerRequire('node-forge/package.json').version, '1.5.0');
   const consumer = require(entry);
   const generated = generateKeyPairSync('rsa', {
     modulusLength: 2048, publicExponent: 65537,
