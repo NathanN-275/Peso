@@ -1,4 +1,4 @@
-"""Local acceptance of the inactive Option B candidate. No Auth/Storage/provider calls.
+"""Disposable acceptance of the Option B migrations. No Auth/Storage/provider calls.
 Native tests require PESO_OPTION_B_PHASE1_NATIVE=1 and VIDEO_REVOCATION_TEST_DATABASE_URL
 for a brand-new, dedicated PG17 on 127.0.0.1:PORT/peso_revocation_test. Supply no
 libpq PG* environment overrides. There is no default database, DSN, or port.
@@ -16,7 +16,7 @@ from uuid import uuid4
 import test_avatar_writes_postgres as avatar
 import test_video_revocation_postgres as database
 
-CANDIDATE = Path(__file__).resolve().parents[2] / 'supabase/candidates/20261223000100_account_deletion_phase_one.sql'
+CANDIDATE = Path(__file__).resolve().parents[2] / 'supabase/migrations/20261223000100_account_deletion_phase_one.sql'
 ACCEPT = 'select * from public.accept_account_deletion(%s,%s,%s)'
 OBSERVE = 'select public.record_account_deletion_observation(%s,%s,%s,%s,%s)'
 TABLES = ('account_deletion_receipts', 'account_deletion_manifest', 'account_deletion_observations')
@@ -232,6 +232,7 @@ class AccountDeletionPhaseOnePostgresTest(ReceiptContract,unittest.TestCase):
       c.execute('select * from public.begin_private_media_owner_deletion(%s)', (cls.preexisting,))
       c.execute(CANDIDATE.with_name('20261224000100_account_deletion_option_b_settlement.sql').read_text())
 
+      c.execute(CANDIDATE.with_name('20261228000100_private_media_auth_v2_200_0.sql').read_text())
       # Model client read grants absent from the minimal revocation fixture.
       c.execute("""
         alter table public.videos enable row level security;

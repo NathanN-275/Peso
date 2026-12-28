@@ -1,4 +1,3 @@
--- Local review only. Test after the owner admission and Option B candidates in disposable PG17.
 begin;
 set local lock_timeout = '2s';
 
@@ -12,7 +11,7 @@ as $$
   )
 $$;
 alter function peso_private.account_is_active() owner to postgres;
-revoke all on function peso_private.account_is_active() from public, anon, authenticated, service_role;
+revoke all on function peso_private.account_is_active() from public, anon, authenticated, service_role, supabase_auth_admin;
 grant execute on function peso_private.account_is_active() to authenticated;
 
 create policy active_account_required on public.profiles as restrictive for all to authenticated

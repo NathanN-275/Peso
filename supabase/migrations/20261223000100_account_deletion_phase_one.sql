@@ -1,4 +1,3 @@
--- LOCAL REVIEW CANDIDATE. Not in supabase/migrations; not authorized for hosted apply.
 -- Phase 1 records a request/fence and evidence still needed. It grants no authority
 -- to remove an account, delete objects, or mark a writer or provider generation settled.
 begin;
@@ -177,6 +176,8 @@ $$;
 
 -- Hand off after creation so the functions NEVER execute as migration owner.
 -- All transactional grants below are revoked before the first caller can see them.
+-- PostgreSQL 17 requires SET permission for a non-superuser ownership transfer.
+grant peso_deletion_phase1 to current_user with inherit true, set true;
 grant create on schema public to peso_deletion_phase1;
 alter function public.accept_account_deletion(uuid,uuid,text) owner to peso_deletion_phase1;
 alter function public.record_account_deletion_observation(uuid,uuid,text,uuid,text) owner to peso_deletion_phase1;
@@ -186,4 +187,5 @@ revoke all on function public.accept_account_deletion(uuid,uuid,text),
 grant execute on function public.accept_account_deletion(uuid,uuid,text),
   public.record_account_deletion_observation(uuid,uuid,text,uuid,text) to service_role;
 
+revoke peso_deletion_phase1 from current_user;
 commit;

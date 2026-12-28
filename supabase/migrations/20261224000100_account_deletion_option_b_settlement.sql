@@ -1,8 +1,3 @@
--- LOCAL REVIEW CANDIDATE. Outside supabase/migrations; NOT authorized for hosted apply.
--- Run only after supabase/candidates/20261223000100_account_deletion_phase_one.sql
--- in a disposable PG17 database. Verify existing write-attempt UPDATE triggers allow
--- setting (settled_at, settlement_kind, provider_receipt_ref) before promoting to
--- supabase/migrations/ and updating config/web-mvp-migrations.json pins.
 begin;
 set local lock_timeout = '2s';
 

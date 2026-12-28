@@ -210,6 +210,22 @@
     {
       "file": "20261103022851_browser_media_cookie_inventory.sql",
       "sha256": "1314432a1e90c424ddc213795132987eebeb9bdf4d24421f457190d0438cd9e0"
+    },
+    {
+      "file": "20261223000100_account_deletion_phase_one.sql",
+      "sha256": "792cd61fbd25352d057f152b86aac33bdccb5476d03031467ae67aa47e63ed98"
+    },
+    {
+      "file": "20261224000100_account_deletion_option_b_settlement.sql",
+      "sha256": "0aef3f83546a10b3894a7184c5cca45c8e394873eb6cbaba000634a01e15a43c"
+    },
+    {
+      "file": "20261228000100_private_media_auth_v2_200_0.sql",
+      "sha256": "9818736cdf16c6189d12f53b321e3ebfc6153cb7015db5e3858b97376115b67a"
+    },
+    {
+      "file": "20261228000200_account_access_lock.sql",
+      "sha256": "0c366bd4212941b5b7820ec5bf64f84bdc628fa434e25562e9f49555905477f2"
     }
   ],
   "selectedMigrations": [
@@ -263,7 +279,11 @@
     "20261030201615_auth_signup_hook_schema_access.sql",
     "20261030232852_session_replacement_cookie_paths.sql",
     "20261101231506_avatar_reader_grants.sql",
-    "20261103022851_browser_media_cookie_inventory.sql"
+    "20261103022851_browser_media_cookie_inventory.sql",
+    "20261223000100_account_deletion_phase_one.sql",
+    "20261224000100_account_deletion_option_b_settlement.sql",
+    "20261228000100_private_media_auth_v2_200_0.sql",
+    "20261228000200_account_access_lock.sql"
   ],
   "excludedMigrations": [
     {
@@ -388,7 +408,11 @@
     "20261030201615_auth_signup_hook_schema_access.sql",
     "20261030232852_session_replacement_cookie_paths.sql",
     "20261101231506_avatar_reader_grants.sql",
-    "20261103022851_browser_media_cookie_inventory.sql"
+    "20261103022851_browser_media_cookie_inventory.sql",
+    "20261223000100_account_deletion_phase_one.sql",
+    "20261224000100_account_deletion_option_b_settlement.sql",
+    "20261228000100_private_media_auth_v2_200_0.sql",
+    "20261228000200_account_access_lock.sql"
   ],
   "sourceConfig": null
 }

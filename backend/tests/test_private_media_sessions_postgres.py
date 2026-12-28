@@ -30,6 +30,7 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
     with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
       connection.execute((root / "backend/tests/fixtures/private_media_sessions_database.sql").read_text())
       connection.execute(migrations[0].read_text())
+      connection.execute((root / "supabase/migrations/20261228000100_private_media_auth_v2_200_0.sql").read_text())
       disabled = connection.execute("select enabled from public.private_media_provider_policy").fetchone()[0]
       if disabled is not False:
         raise RuntimeError("Migration must install a disabled provider policy.")
@@ -45,7 +46,7 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
         inactivity_timeout_seconds, single_per_user, allow_low_aal_seconds,
         refresh_rotation_enabled, refresh_reuse_interval_seconds, refresh_allow_reuse,
         refresh_token_algorithm_version, refresh_token_upgrade_percentage, verified_at, verified_until
-      ) values (true, true, 'v2.197.0', '4eee58f296d9698a1c2c0ae14d7a0b379c7622d3',
+      ) values (true, true, 'v2.200.0', '2732acc2ae3ded09b71f5964decc631b8a2fe6bb',
         0, 0, false, 0, true, 10, false, 2, 100, clock_timestamp() - interval '1 minute',
         clock_timestamp() + interval '1 hour')
     """)
@@ -67,23 +68,14 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
       connection.execute(self.psycopg.sql.SQL("set role {}").format(self.psycopg.sql.Identifier(role)))
       return connection.execute("select public.private_media_session_is_live_since(%s::uuid,%s::uuid,%s::timestamptz)", (USER, SESSION, cutoff)).fetchone()[0]
 
-  def test_candidate_requires_new_attestation_and_known_aal(self):
-    candidate = Path(__file__).resolve().parents[2] / "supabase/candidates/20261228000100_private_media_auth_v2_200_0.sql"
-    # Roll back the candidate so the other tests still exercise the deployed migration.
-    with self.connection.transaction(force_rollback=True):
-      sql = candidate.read_text().split("\nbegin;\n", 1)[1].strip()
-      self.assertTrue(sql.endswith("commit;"))
-      self.connection.execute(sql.removesuffix("commit;"))
-      query = "select public.private_media_session_is_live(%s, %s)"
-      self.assertIs(self.connection.execute(query, (USER, SESSION)).fetchone()[0], False)
-      release = "https://github.com/supabase/auth/commit/2732acc2ae3ded09b71f5964decc631b8a2fe6bb"
-      self.policy(auth_version="v2.200.0", auth_source_commit=release.rsplit("/", 1)[1])
-      for aal, expected in ((None, False), ("aal1", True), ("aal2", True), ("aal3", False)):
-        with self.subTest(aal=aal):
-          self.connection.execute("update auth.sessions set aal = %s", (aal,))
-          self.connection.execute("set local role service_role")
-          self.assertIs(self.connection.execute(query, (USER, SESSION)).fetchone()[0], expected)
-          self.connection.execute("reset role")
+  def test_new_attestation_and_known_aal_required(self):
+    for aal, expected in ((None, False), ("aal1", True), ("aal2", True), ("aal3", False)):
+      with self.subTest(aal=aal):
+        self.connection.execute("update auth.sessions set aal = %s", (aal,))
+        self.assertIs(self.live(), expected)
+    self.connection.execute("update auth.sessions set aal = 'aal1'")
+    self.policy(auth_version="v2.197.0")
+    self.assertIs(self.live(), False)
 
   def test_cutoff_helper_requires_strictly_newer_live_session(self):
     created = self.connection.execute("select created_at from auth.sessions where id = %s", (SESSION,)).fetchone()[0]
