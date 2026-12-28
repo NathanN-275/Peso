@@ -2,8 +2,8 @@
 
 Implementation prepared; production activation and monitoring are not verified.
 Nathan approved PesoDatabase (`jfgiydtrskpqxyorvvbc`), a $50 monthly budget,
-a $50 projected monthly spend intake stop, and actual monthly spend notifications
-at $15, $25, $35 and $50 on September 22, 2026. No public launch, paid service
+a $45 projected monthly spend intake stop (updated from $50 in PR #113; `config/public-beta-owner-preferences.json`),
+and actual monthly spend notifications at $15, $25, $35 and $50. No public launch, paid service
 resumption or capacity increase is authorized by these preferences.
 
 ## Measurements and behavior
@@ -34,8 +34,8 @@ substituting zero. `storage_used_bytes` must be measured across the applicable
 storage inventory, using complete paginated results.
 
 `INTAKE_STOP_PROJECTED_MONTHLY_USD` must contain Nathan's reviewed integer dollar
-threshold (1–50); blank configuration returns 503. The example environment leaves
-it at Nathan's approved $50 value. Actual spend and projected spend are separate
+threshold (1–50); blank configuration returns 503. The reviewed Blueprints leave
+it at Nathan's $45 value (preserving headroom below the $50 monthly cap). Actual spend and projected spend are separate
 required measurements. The response lists reached actual-spend milestones in
 `actual_spend_milestones_usd` ($15, $25, $35, $50); this is **not** a notification
 delivery receipt. A sample
@@ -182,7 +182,7 @@ ledger. The workflow intentionally has no GitHub write permission.
 The runner rejects missing, malformed, future-dated, or more-than-24-hour-old
 entries and calls `disable_video_upload_admission` directly in PesoDatabase.
 It also stops intake when the sum of three projected monthly totals is at
-least $50. Healthy runs never reopen intake. The `budget_alert_delivery` table
+least $45 (hardened in PR #113 from $50). Healthy runs never reopen intake. The `budget_alert_delivery` table
 records each actual-spend milestone ($15, $25, $35, $50) once per UTC month.
 Failed Gmail sends are retried; a send that succeeds just before an interrupted
 acknowledgement may result in a duplicate email. If PesoDatabase itself is

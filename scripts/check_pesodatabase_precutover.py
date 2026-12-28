@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only pre-cutover checks. Never print provider output or input values.
+"""HISTORICAL (September 2026 7-migration packet) — not the active cutover gate.
+
+Pinned to 28 migrations (52 exist on disk) and retired Render service IDs.
+For the active 30-migration Web MVP cutover manifest, use
+config/web-mvp-migrations.json and scripts/check_web_mvp_migration_preview.py.
+
+Read-only pre-cutover checks. Never print provider output or input values.
 
 The sole write is an exclusively created, private, redacted JSON report.
 Provider observations are operator attestations, not independently fetched facts.
