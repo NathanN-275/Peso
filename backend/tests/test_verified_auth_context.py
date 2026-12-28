@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.testclient import TestClient
 
-from app.services.auth import get_current_auth_context, get_current_user_id, VerifiedAuthContext
+from app.services.auth import get_current_auth_context, get_current_user_id, get_revocation_auth_context, VerifiedAuthContext
 
 
 USER_ID = "33333333-3333-4333-8333-333333333333"
@@ -36,6 +36,8 @@ class VerifiedAuthContextTest(unittest.TestCase):
   def setUp(self):
     self.client = MagicMock()
     self.client.auth.get_user.return_value = SimpleNamespace(user=SimpleNamespace(id=USER_ID))
+    self.fence = self.client.rpc.return_value.execute.return_value
+    self.fence.data = [{"owner_exists": True, "deleting_at": None}]
     self.admin = patch("app.services.auth.get_supabase_admin_client", return_value=self.client)
     self.admin.start()
     self.addCleanup(self.admin.stop)
@@ -51,6 +53,44 @@ class VerifiedAuthContextTest(unittest.TestCase):
       get_current_auth_context("Bearer " + raw_token)
     self.assertEqual(raised.exception.status_code, 401)
     return raised.exception
+
+  def test_existing_token_loses_access_but_can_retry_deletion_and_logout(self):
+    from app.routes.videos import router
+    app = FastAPI()
+    app.include_router(router)
+    bearer = "Bearer " + token()
+    headers = {"Authorization": bearer}
+    with TestClient(app) as client:
+      self.assertEqual(client.get("/account/access").status_code, 401)
+      response = client.get("/account/access", headers=headers)
+      self.assertEqual(response.json(), {"user_id": USER_ID})
+      self.assertEqual(response.headers["cache-control"], "no-store")
+      self.client.rpc.assert_called_once_with("read_private_media_owner_deletion", {"p_user_id": USER_ID})
+      self.fence.data = [{"owner_exists": True, "deleting_at": "2026-12-28T01:00:00Z"}]
+      for route in ("/account/access", "/videos/capabilities"):
+        self.assertEqual(client.get(route, headers=headers).status_code, 423)
+      with self.assertRaises(HTTPException) as denied:
+        get_current_auth_context(bearer)
+      self.assertEqual(denied.exception.status_code, 423)
+      self.assertEqual(get_revocation_auth_context(bearer).session_id, SESSION_ID)
+      with patch("app.routes.videos.VideoRepository"), patch("app.routes.videos.get_supabase_admin_client"), \
+           patch("app.routes.videos._begin_owner_deletion_fence", side_effect=HTTPException(503, "retry")) as begin:
+        self.assertEqual(client.delete("/account").status_code, 401)
+        self.assertEqual(client.delete("/account", headers=headers).status_code, 503)
+        self.assertEqual(begin.call_args.args[1], USER_ID)
+
+  def test_unknown_or_unreadable_fence_never_grants_access(self):
+    for rows in (None, [], [{}], [{"owner_exists": True}], [{"owner_exists": False, "deleting_at": None}],
+                 [{"owner_exists": 1, "deleting_at": None}], self.fence.data * 2):
+      self.fence.data = rows
+      with self.subTest(rows=rows), self.assertRaises(HTTPException) as denied:
+        get_current_user_id("Bearer " + token())
+      self.assertEqual(denied.exception.status_code, 503)
+    self.client.rpc.side_effect = RuntimeError("provider details")
+    with self.assertRaises(HTTPException) as denied:
+      get_current_auth_context("Bearer " + token())
+    self.assertEqual(denied.exception.status_code, 503)
+    self.assertNotIn("provider details", denied.exception.detail)
 
   def test_valid_context_has_only_verified_identity_session_and_expiry(self):
     raw_token = token()

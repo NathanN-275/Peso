@@ -422,6 +422,11 @@ function LoginScreen() {
 
   return (
     <AuthLayout eyebrow="Welcome back" title="Sign in to Peso" description="Use the same account as the mobile app.">
+      {state?.deletionPending === true && (
+        <Text role="status" aria-live="polite" selectable style={styles.formSuccess}>
+          Your account is locked. Cleanup is still pending. For help, email support@usepeso.com.
+        </Text>
+      )}
       {resetEmail !== null && (
         <Text role="status" aria-live="polite" style={styles.formSuccess}>Password updated. Sign in with your new password.</Text>
       )}
@@ -1753,14 +1758,13 @@ function ProfileScreen() {
 
 function SettingsScreen() {
   const navigate = useNavigate();
-  const { session, signOut } = useAuth();
+  const { session, signOut, lockDeletedAccount, recheckAccountAccess } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
   const deleteConfirmed = deleteConfirmationText.trim() === 'DELETE';
   const handleSignOut = async () => {
     if (signingOut || deletingAccount) return;
@@ -1777,21 +1781,19 @@ function SettingsScreen() {
     if (deletingAccount || !deleteConfirmed || !session?.access_token) return;
     setDeletingAccount(true);
     setDeleteError(null);
-    setDeleteNotice(null);
     try {
       const result = await deleteAccount(session.access_token);
-      if (result.status === 'pending_orphan_reconciliation' || !result.deleted) {
-        const bucketList = result.pending_buckets?.length ? ` (${result.pending_buckets.join(', ')})` : '';
-        setDeleteNotice(`Your account is locked and queued for final cleanup${bucketList}. Retry deletion later or email support@usepeso.com.`);
-        return;
-      }
+      const pending = result.status === 'pending_orphan_reconciliation' || !result.deleted;
+      lockDeletedAccount();
       try {
         await signOut();
       } catch {
-        // Account deletion already succeeded; proceed to login so stale UI clears.
+        // The lock screen keeps sign-out available after a transport failure.
+        return;
       }
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: { deletionPending: pending } });
     } catch {
+      recheckAccountAccess();
       setDeleteError('Unable to finish deleting your account right now. Please try again or email support@usepeso.com.');
     } finally { setDeletingAccount(false); }
   };
@@ -1802,7 +1804,6 @@ function SettingsScreen() {
         <Text selectable style={styles.pageSubheading}>Legal links, support, and session controls for your Peso beta account.</Text>
         {logoutError && <Text accessibilityRole="alert" style={styles.formError}>{logoutError}</Text>}
         {deleteError && <Text accessibilityRole="alert" style={styles.formError}>{deleteError}</Text>}
-        {deleteNotice && <Text accessibilityLiveRegion="polite" style={styles.settingDescription}>{deleteNotice}</Text>}
         <View style={styles.settingsCard}>
           <WebPressable accessibilityRole="link" href="/privacy" style={styles.settingsLink}><Text style={styles.settingTitle}>Privacy Policy</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
           <WebPressable accessibilityRole="link" href="/terms" style={styles.settingsLink}><Text style={styles.settingTitle}>Terms of Use</Text><Text style={styles.liftArrow}>›</Text></WebPressable>

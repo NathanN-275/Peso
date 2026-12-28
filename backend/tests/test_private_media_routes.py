@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import httpx
 from fastapi import HTTPException
 
-from app.services.auth import VerifiedAuthContext, get_current_auth_context
+from app.services.auth import VerifiedAuthContext, get_current_auth_context, get_revocation_auth_context
 from app.services.private_media import IssuedMediaGrant
 from app.services.private_media_stream import PrivateMediaAsset
 from app.routes import private_media as routes
@@ -44,7 +44,7 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
       get_settings.cache_clear()
       main = importlib.reload(importlib.import_module('app._product_api'))
     self.app = main.app
-    self.app.dependency_overrides[get_current_auth_context] = lambda: VerifiedAuthContext(OWNER, SESSION, 2000000000)
+    self.app.dependency_overrides[get_revocation_auth_context] = self.app.dependency_overrides[get_current_auth_context] = lambda: VerifiedAuthContext(OWNER, SESSION, 2000000000)
     self.settings = SimpleNamespace(private_media_enabled=True, private_media_public_origin=API,
       private_media_browser_origins=(ORIGIN,), cors_origins=(ORIGIN,), upload_storage_provider='supabase')
     self.service = Mock()
@@ -268,7 +268,7 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
 
   async def test_logout_requires_verified_auth_context(self):
     async def denied(): raise HTTPException(401, 'Invalid bearer token.')
-    self.app.dependency_overrides[get_current_auth_context] = denied
+    self.app.dependency_overrides[get_revocation_auth_context] = denied
     self.private(await self.client.post('/private-media/logout', json={'transport': 'native'}), 401)
     self.service.revoke_global_session.assert_not_called()
 
@@ -371,7 +371,7 @@ class PrivateMediaRoutesTest(unittest.IsolatedAsyncioTestCase):
       self.private(await self.client.post('https://wrong.invalid/private-media/' + endpoint,
         headers={'Origin': ORIGIN, 'X-Forwarded-Host': 'api.usepeso.com'}, json={'transport': 'browser'}), 503)
     async def denied(): raise HTTPException(401, 'Invalid bearer token.')
-    self.app.dependency_overrides[get_current_auth_context] = denied
+    self.app.dependency_overrides[get_revocation_auth_context] = denied
     self.private(await self.client.post('/private-media/session-replacement', json={'transport': 'native'}), 401)
     self.service.revoke_local_session.assert_not_called()
     self.service.revoke_global_session.assert_not_called()

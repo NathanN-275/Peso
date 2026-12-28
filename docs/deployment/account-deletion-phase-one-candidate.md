@@ -109,3 +109,20 @@ Storage error or work still pending. A verified empty listing still returns
 1 after a retry with `provider_evidence_required`. Keep the ticket open for
 [provider reconciliation](private-media-upload-reconciliation.md). Exit 2
 means an argument, configuration or queue lookup failure.
+
+## Account access during cleanup
+
+Deploy the API before the clients. The clients require `GET /account/access`
+to return the current user ID before displaying account content. The API
+requires the existing owner backfill and deletion-state RPC. A committed
+deletion returns HTTP 423 on ordinary bearer routes. A missing or unreadable
+owner returns 503. Verified deletion retries and session revocation stay
+available. Supabase Auth can still issue credentials until identity cleanup.
+
+The separate `20261228000200_account_access_lock.sql` candidate adds restrictive
+policies for direct authenticated requests. Before release, promote and test
+it with the other reviewed candidates. Use two disposable owners, keep an
+existing token for each and verify that only the fenced account loses access.
+Include direct profile, video, analysis and Storage requests. Independently
+check outstanding signed links and already downloaded media. These policies
+cannot recall copies or invalidate an existing signed URL.
