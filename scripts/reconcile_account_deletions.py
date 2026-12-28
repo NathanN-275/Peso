@@ -1,8 +1,8 @@
 """Dry-run-safe orphan reconciliation helper for Option B account deletion.
 
 Operates only on permanently fenced owners and allowlisted user-scoped bucket
-prefixes (<user_id>/). Defaults to dry-run; live provider execution is not wired
-until the candidate migration is promoted and reviewed.
+prefixes (<user_id>/). Staging can retry one queued prefix after candidate
+promotion. Storage visibility alone never certifies backing-object erasure.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import argparse
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Callable, Protocol, Sequence
@@ -62,7 +63,7 @@ def validate_pending_item(item: PendingReconciliationItem) -> str | None:
         return "invalid_reconciliation_id"
     if not _is_nonzero_uuid(item.user_id):
         return "invalid_user_id"
-    if item.bucket not in ALLOWED_BUCKETS:
+    if not isinstance(item.bucket, str) or item.bucket not in ALLOWED_BUCKETS:
         return "unsupported_bucket"
     if not isinstance(item.fenced_at, str) or not item.fenced_at.strip():
         return "missing_owner_fence"
@@ -71,6 +72,8 @@ def validate_pending_item(item: PendingReconciliationItem) -> str | None:
     except ValueError:
         return "invalid_owner_fence"
     if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return "invalid_owner_fence"
+    if parsed > datetime.now(timezone.utc):
         return "invalid_owner_fence"
     return None
 
@@ -117,7 +120,7 @@ def reconcile_pending_items(
             continue
 
         if dry_run:
-            status = "would_reconcile" if not remaining_before else "would_delete_and_reconcile"
+            status = "would_retry_visible_cleanup" if remaining_before else "no_visible_objects"
             report.outcomes.append({
                 "reconciliation_id": item.reconciliation_id,
                 "bucket": item.bucket,
@@ -154,15 +157,24 @@ def reconcile_pending_items(
             })
             continue
 
+        if mark_reconciled is None:
+            # A provider crash can leave backing bytes outside the Storage listing.
+            report.still_pending += 1
+            report.outcomes.append({
+                "reconciliation_id": item.reconciliation_id,
+                "status": "pending_orphan_reconciliation",
+                "reason": "provider_evidence_required",
+            })
+            continue
+
         receipt_ref = f"reconciled:{item.bucket}:{item.reconciliation_id}:{stamp}"
-        if mark_reconciled is not None:
-            try:
-                mark_reconciled(item, receipt_ref)
-            except Exception:
-                report.still_pending += 1
-                report.errors.append(f"{item.reconciliation_id}: receipt_update_failed")
-                report.outcomes.append({"reconciliation_id": item.reconciliation_id, "status": "pending_orphan_reconciliation", "reason": "receipt_update_failed"})
-                continue
+        try:
+            mark_reconciled(item, receipt_ref)
+        except Exception:
+            report.still_pending += 1
+            report.errors.append(f"{item.reconciliation_id}: receipt_update_failed")
+            report.outcomes.append({"reconciliation_id": item.reconciliation_id, "status": "pending_orphan_reconciliation", "reason": "receipt_update_failed"})
+            continue
 
         report.reconciled += 1
         report.outcomes.append({
@@ -186,28 +198,71 @@ class _FixtureAdapter:
         raise RuntimeError("Fixture CLI supports dry-run only.")
 
 
+def staging_retry(reconciliation_id: str, *, dry_run: bool) -> ReconciliationReport:
+    if not _is_nonzero_uuid(reconciliation_id) or os.getenv("PESO_DEPLOYMENT_ENVIRONMENT") != "student":
+        raise ValueError("Expected one staging queue ID.")
+
+    backend = str(Path(__file__).resolve().parents[1] / "backend")
+    if backend not in sys.path:
+        sys.path.insert(0, backend)
+    from app.services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT, get_settings
+    from app.services.storage_service import StorageService
+    from app.services.supabase_client import get_supabase_admin_client
+
+    settings = get_settings()
+    if (settings.supabase_url != SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["student"]
+            or settings.runtime_profile != "web-mvp" or settings.video_bucket != "videos"
+            or settings.upload_storage_provider != "supabase"):
+        raise ValueError("Expected isolated staging Storage.")
+
+    row = (get_supabase_admin_client().table("account_deletion_reconciliation_queue")
+           .select("reconciliation_id,user_id,bucket,status,private_media_owners!inner(user_id,deleting_at)")
+           .eq("reconciliation_id", reconciliation_id).eq("status", "pending_orphan_reconciliation")
+           .single().execute().data)
+    owner = row["private_media_owners"]
+    if (row["reconciliation_id"] != reconciliation_id or row["status"] != "pending_orphan_reconciliation"
+            or row["user_id"] != owner["user_id"]):
+        raise ValueError("Queue binding mismatch.")
+    item = PendingReconciliationItem(reconciliation_id, row["user_id"], row["bucket"], owner["deleting_at"])
+
+    class StagingStorage:
+        def list_prefix(self, bucket: str, prefix: str) -> list[str]:
+            return StorageService(bucket=bucket).list_storage_prefix(prefix)
+
+        def delete_prefix(self, bucket: str, prefix: str) -> None:
+            StorageService(bucket=bucket).delete_storage_prefix(prefix)
+
+    return reconcile_pending_items([item], StagingStorage(), dry_run=dry_run)
+
+
 def main(argv: Sequence[str] = ()) -> int:
     parser = argparse.ArgumentParser(
         description="Dry-run-safe reconciliation helper for Option B account deletion.",
         allow_abbrev=False,
     )
-    parser.add_argument("--dry-run", action="store_true", help="Inspect pending items without mutating storage.")
-    parser.add_argument("--fixture-json", help="Path to a synthetic JSON fixture for offline dry-run inspection.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Inspect without changing Storage.")
+    mode.add_argument("--confirm-delete-visible", action="store_true", help="Retry one staging prefix. Leaves the ticket pending.")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--fixture-json", help="Synthetic JSON fixture for offline dry runs.")
+    source.add_argument("--staging-id", help="One pending staging reconciliation UUID.")
     args = parser.parse_args(list(argv))
 
-    if not args.dry_run or not args.fixture_json:
-        print(
-            "Live reconciliation execution is not enabled until the candidate migration is promoted. "
-            "Pass --dry-run --fixture-json <path> for offline inspection.",
-            file=sys.stderr,
-        )
+    if args.staging_id and (args.dry_run or args.confirm_delete_visible):
+        try:
+            report = staging_retry(args.staging_id, dry_run=args.dry_run)
+        except Exception:
+            print("Staging configuration or pending queue lookup failed.", file=sys.stderr)
+            return 2
+    elif args.dry_run and args.fixture_json:
+        data = json.loads(Path(args.fixture_json).read_text(encoding="utf-8"))
+        items = [PendingReconciliationItem(**entry) for entry in data.get("pending", [])]
+        report = reconcile_pending_items(items, _FixtureAdapter(data.get("objects", {})), dry_run=True)
+    else:
+        parser.print_usage(sys.stderr)
         return 2
-
-    data = json.loads(Path(args.fixture_json).read_text(encoding="utf-8"))
-    items = [PendingReconciliationItem(**entry) for entry in data.get("pending", [])]
-    report = reconcile_pending_items(items, _FixtureAdapter(data.get("objects", {})), dry_run=True)
     print(json.dumps(report.to_dict(), indent=2, sort_keys=True))
-    return 0 if not report.errors else 1
+    return 1 if report.errors or report.still_pending else 0
 
 
 if __name__ == "__main__":

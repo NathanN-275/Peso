@@ -78,3 +78,34 @@ issued capabilities, complete physical-object and historical-writer inventory,
 safe cleanup/retention, retries, owner isolation, and public status wording.
 See [the original design](account-deletion-design-20261222.md) and
 [the known provider gap](private-media-upload-reconciliation.md).
+
+## Staging recovery after the settlement candidate
+
+The settlement candidate queues one ticket each for videos, avatars and saved
+exports in the transaction that permanently fences an owner. It also covers
+owners fenced before installation. A replay keeps the same tickets. A failed
+queue insert rolls back the fence, so the API must still stop before touching
+Storage on any fence failure. Every ticket starts pending, even when the
+request later finishes its visible cleanup.
+
+The staging command requires separate approval to apply the candidates and
+run a live test. Use the backend Python environment with the isolated student
+configuration, web-mvp runtime and Supabase Storage. Select one pending
+reconciliation UUID for the disposable test account. The command reads the
+owner, bucket and fence from the queue and its related owner row.
+
+```sh
+python scripts/reconcile_account_deletions.py --staging-id "$RECONCILIATION_ID" --dry-run
+```
+
+Check the bucket and visible count against the test account. Only during an
+approved deletion test, replace `--dry-run` with `--confirm-delete-visible`.
+This removes the current contents of that owner's bucket prefix, including
+objects that appeared after the dry run. It leaves the ticket pending and
+does not finalize Auth, metadata, ledger settlement or provider receipts.
+
+Exit 0 means the inspection succeeded. Exit 1 means invalid evidence, a
+Storage error or work still pending. A verified empty listing still returns
+1 after a retry with `provider_evidence_required`. Keep the ticket open for
+[provider reconciliation](private-media-upload-reconciliation.md). Exit 2
+means an argument, configuration or queue lookup failure.

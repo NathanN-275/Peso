@@ -49,6 +49,34 @@ create policy account_deletion_reconciliation_service_update
   on public.account_deletion_reconciliation_queue
   for update to service_role using (true) with check (true);
 
+-- The API can disappear after committing the fence and before its first Storage call.
+-- Both the direct service RPC and the receipt definer must leave durable work.
+grant insert (user_id, bucket) on public.account_deletion_reconciliation_queue to peso_deletion_phase1;
+create policy account_deletion_reconciliation_fence_insert
+  on public.account_deletion_reconciliation_queue for insert to peso_deletion_phase1
+  with check (exists (select 1 from public.private_media_owners o
+    where o.user_id = account_deletion_reconciliation_queue.user_id and o.deleting_at is not null));
+
+create function public.queue_fenced_owner_storage()
+returns trigger language plpgsql security invoker set search_path = ''
+as $$
+begin
+  insert into public.account_deletion_reconciliation_queue (user_id, bucket)
+    values (new.user_id, 'videos'), (new.user_id, 'profile-avatars'), (new.user_id, 'saved-lift-exports');
+  return new;
+end;
+$$;
+revoke all on function public.queue_fenced_owner_storage() from public, anon, authenticated;
+create trigger queue_fenced_owner_storage after update of deleting_at on public.private_media_owners
+  for each row when (old.deleting_at is null and new.deleting_at is not null)
+  execute function public.queue_fenced_owner_storage();
+
+-- Replayed fences do not update the owner row.
+insert into public.account_deletion_reconciliation_queue (user_id, bucket)
+  select o.user_id, b.bucket from public.private_media_owners o
+  cross join (values ('videos'), ('profile-avatars'), ('saved-lift-exports')) as b(bucket)
+  where o.deleting_at is not null;
+
 -- Nullable settlement columns on the three immutable write-attempt ledgers.
 -- Existing rows stay NULL (unsettled) until reconciled with verified evidence.
 alter table public.private_media_write_attempts

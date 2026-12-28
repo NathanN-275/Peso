@@ -72,6 +72,9 @@ jobs:
         working-directory: scripts
         run: python -B -m unittest test_check_staging_activation test_staging_rehearsal test_rehearsal_package
 
+      - name: Verify account deletion retries without hosted access
+        run: python -m unittest discover -s scripts -p test_reconcile_account_deletions.py
+
       - name: Verify public beta spending decisions
         run: python -m unittest discover -s scripts -p 'test_public_beta_budget_*.py'
 
@@ -273,6 +276,9 @@ jobs:
           - suite: test_avatar_reads_postgres.py
             database: peso_revocation_test
             database_env: VIDEO_REVOCATION_TEST_DATABASE_URL
+          - suite: test_account_deletion_phase_one_postgres.py
+            database: peso_revocation_test
+            database_env: VIDEO_REVOCATION_TEST_DATABASE_URL
           - suite: test_avatar_writes_postgres.py
             database: peso_revocation_test
             database_env: VIDEO_REVOCATION_TEST_DATABASE_URL
@@ -322,6 +328,8 @@ jobs:
           import os
           import unittest
 
+          if os.environ["TEST_SUITE"] == "test_account_deletion_phase_one_postgres.py":
+              os.environ["PESO_OPTION_B_PHASE1_NATIVE"] = "1"
           suite = unittest.defaultTestLoader.discover("tests", pattern=os.environ["TEST_SUITE"])
           if suite.countTestCases() == 0:
               raise SystemExit("No private media database tests were discovered.")
