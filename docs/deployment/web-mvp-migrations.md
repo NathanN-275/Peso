@@ -3,17 +3,18 @@
 The Web MVP uses Render for the API and worker and Supabase for Auth, Postgres
 and video Storage. Its migration preparation excludes the never-applied
 `202608300001_azure_analysis_queue_scaler.sql`. That file only creates an Azure
-scaler schema and a queue-depth reader; the other 51 migrations do not reference
+scaler schema and a queue-depth reader; the other 55 migrations do not reference
 those objects. Keep the file in the repository for separate environments.
 The already-applied `202608270001_add_analysis_job_scaler_signal.sql` remains
 part of observed hosted history and is not removed or replayed.
 
 `config/web-mvp-migrations.json` freezes the original 52 migration filenames and
 SHA-256 hashes from evidence base `98229d53aaf17571fe0b3583f7cd72fb2ec50b12`.
-It selects 51 files, records the exact Azure exclusion, preserves the observed
-21 hosted version/name pairs and lists the ordered 30 pending files. The evidence
-base identifies this reviewed SQL catalog; it is not the eventual release SHA
-or proof that hosted statements match these local bytes.
+The four Phase 3 migrations extend that baseline to 56 files. The manifest
+selects 55 files, records the exact Azure exclusion, preserves the observed
+21 hosted version/name pairs and lists the ordered 34 pending files. The evidence
+base identifies the original history. Verify the full catalog against
+`f59c0a0f9263747dcf646cb813e625c0762845a1` and repeat the rehearsal before rollout.
 
 Run the local preparer with a read-only history snapshot and a new destination
 outside the source checkout:
@@ -103,8 +104,8 @@ rerun any required checks whose inputs or coverage changed.
    coverage, access protection, and download provenance evidence. Stop before
    migration if any part of the recovery point is unverified.
 3. Read exact current production history and run the preparer above in a new
-   private workspace. Require 21 matching applied migrations, 51 selected
-   files and 30 pending, excluding only the legacy Azure scaler migration.
+   private workspace. Require 21 matching applied migrations, 55 selected
+   files and 34 pending, excluding only the legacy Azure scaler migration.
    Pin the release SHA, preparation receipt and workspace config checksum.
    Use the rehearsed Supabase CLI `2.98.2` with binary SHA-256
    `bb68511c278d65563bdffb760c32d19fa5ce6b26396dcac946f1f82705d2b566`.
@@ -151,7 +152,7 @@ rerun any required checks whose inputs or coverage changed.
    Immediately recheck the freeze, target, history, config, reviewed migration
    bytes and dry run. Apply only the reviewed linked chain, with seed, role,
    include-all and Vault changes excluded. Keep the freeze through readback.
-   Verify all 51 version/name pairs, preserved data and Storage metadata,
+   Verify all 55 version/name pairs, preserved data and Storage metadata,
    buckets and policies, RPCs, RLS, grants, and the approved Data API behavior.
    Verify effective anonymous, owner, non-owner and service access against the
    approved state using authorized fixtures where applicable. Preserve disabled

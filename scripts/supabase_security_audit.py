@@ -54,6 +54,35 @@ PROVIDER_FUNCTIONS = {
 }
 
 
+# Pin the whole Phase 3 chain, including the role handoff and restrictive policies.
+SESSION_REPLACEMENT = "20261228000100_private_media_auth_v2_200_0.sql"
+LOCK_MIGRATION = "20261228000200_account_access_lock.sql"
+PHASE_THREE = {
+  "20261223000100_account_deletion_phase_one.sql": "792cd61fbd25352d057f152b86aac33bdccb5476d03031467ae67aa47e63ed98",
+  "20261224000100_account_deletion_option_b_settlement.sql": "0aef3f83546a10b3894a7184c5cca45c8e394873eb6cbaba000634a01e15a43c",
+  SESSION_REPLACEMENT: "9818736cdf16c6189d12f53b321e3ebfc6153cb7015db5e3858b97376115b67a",
+  LOCK_MIGRATION: "0c366bd4212941b5b7820ec5bf64f84bdc628fa434e25562e9f49555905477f2"
+}
+ACCOUNT_FUNCTIONS = {"public.accept_account_deletion", "public.record_account_deletion_observation",
+                     "peso_private.account_is_active"}
+
+
+def _phase_three_errors():
+  errors = []
+  for name, digest in PHASE_THREE.items():
+    path = MIGRATIONS_DIR / name
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+      errors.append(f"{name} differs from its reviewed source.")
+  for path in MIGRATIONS_DIR.glob("*.sql"):
+    if path.name in PHASE_THREE:
+      continue
+    sql = path.read_text().lower().replace('"', '')
+    for name in ACCOUNT_FUNCTIONS:
+      if re.search(r"\b" + name.split(".")[-1] + r"\b", sql):
+        errors.append(f"{name} referenced outside its reviewed migration chain.")
+  return errors
+
+
 def _provider_function_errors(sql: str, headers: list[re.Match]) -> list[str]:
   errors = []
   migration = MIGRATIONS_DIR / PROVIDER_MIGRATION
@@ -64,8 +93,9 @@ def _provider_function_errors(sql: str, headers: list[re.Match]) -> list[str]:
     errors.append('Broad schema function grants require explicit per-function review.')
   for name, signature in PROVIDER_FUNCTIONS.items():
     declarations = [h for h in headers if f"{h.group(1)}.{h.group(2)}" == name]
-    if len(declarations) != 1:
-      errors.append(f"{name} must have exactly one reviewed definition.")
+    count = 2 if name == "public.private_media_session_is_live" else 1
+    if len(declarations) != count:
+      errors.append(f"{name} must have exactly one reviewed definition per pinned migration.")
     # Do not let another migration widen either reviewed function's direct ACL,
     # ownership or configuration while retaining the original source file.
     # Inspect the entire command so leading whitespace, quoted identifiers,
@@ -85,7 +115,7 @@ def _provider_function_errors(sql: str, headers: list[re.Match]) -> list[str]:
       f"revoke all on function {name}({canonical})from public,anon,authenticated;",
       f"grant execute on function {name}({canonical})to service_role;",
     ]
-    if sorted(normalized) != sorted(expected):
+    if sorted(normalized) != sorted(expected * count):
       errors.append(f"{name} has missing or changed service-only privileges, ownership or configuration.")
   return errors
 
@@ -146,7 +176,9 @@ def audit_supabase_security() -> list[str]:
     "public.pending_video_analysis_job_count",
     *PROVIDER_FUNCTIONS,
     *PROFILE_OWNER_FUNCTIONS,
+    *ACCOUNT_FUNCTIONS,
   }
+  errors.extend(_phase_three_errors())
   errors.extend(_provider_function_errors(sql, function_headers))
   errors.extend(_profile_owner_function_errors(sql, function_headers))
   unexpected_security_definer_functions = security_definer_functions - allowed_security_definer_functions
@@ -220,6 +252,15 @@ def audit_supabase_security() -> list[str]:
     if re.match(r'create\s+policy\s+"?avatar_backend_(select|insert|update|delete)_only"?\s', block) and not avatar_denial:
       errors.append("Avatar backend Storage policies must keep their exact restrictive denial shape.")
     if "to authenticated" not in block:
+      continue
+
+    # These exact restrictive policies use auth.uid() inside the pinned decision.
+    if re.fullmatch(r"create policy active_account_required on public\.(profiles|videos|analysis_results) "
+                    r"as restrictive for all to authenticated\s+using \(\(select peso_private\.account_is_active\(\)\)\);", raw_block):
+      continue
+    if raw_block == ("create policy active_account_required on storage.objects as restrictive for all to authenticated\n"
+                     "  using (bucket_id not in ('videos', 'profile-avatars', 'saved-lift-exports')\n"
+                     "         or (select peso_private.account_is_active()));"):
       continue
 
     has_using = re.search(r"\busing\s*\(", block) is not None

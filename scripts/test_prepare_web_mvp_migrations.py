@@ -55,14 +55,14 @@ class PrepareWebMvpMigrationsTest(unittest.TestCase):
     receipt = self.prepare()
     paths = self.destination / 'supabase/migrations'
     self.assertEqual(sorted(p.name for p in paths.iterdir()), self.manifest['selectedMigrations'])
-    self.assertEqual(len(list(paths.iterdir())), 51)
+    self.assertEqual(len(list(paths.iterdir())), 55)
     self.assertFalse((paths / PREPARE.AZURE_FILE).exists())
     for row in receipt['selectedMigrations']:
       self.assertEqual((paths / row['file']).read_bytes(),
                        (self.source / 'supabase/migrations' / row['file']).read_bytes())
       self.assertEqual(PREPARE.digest((paths / row['file']).read_bytes()), row['sha256'])
     self.assertEqual(receipt['pendingMigrations'], self.manifest['expectedPendingMigrations'])
-    self.assertEqual(len(receipt['pendingMigrations']), 30)
+    self.assertEqual(len(receipt['pendingMigrations']), 34)
     self.assertEqual(receipt['observedHistory'], self.manifest['observedHistory'])
     self.assertEqual(receipt['manifestSha256'], PREPARE.digest(self.manifest_path.read_bytes()))
     self.assertEqual(receipt['historySnapshotSha256'], PREPARE.digest(self.history_path.read_bytes()))
@@ -233,8 +233,8 @@ class PrepareWebMvpMigrationsTest(unittest.TestCase):
       result = PREPARE.main(['--source-root', str(self.source), '--history', str(self.history_path),
                              '--destination', str(self.destination)])
     self.assertEqual(result, 0)
-    self.assertEqual(json.loads(output.getvalue()), {'prepared': True, 'selectedMigrations': 51,
-                     'pendingMigrations': 30, 'providerMutation': False})
+    self.assertEqual(json.loads(output.getvalue()), {'prepared': True, 'selectedMigrations': 55,
+                     'pendingMigrations': 34, 'providerMutation': False})
     self.assertNotIn('PRIVATE_SENTINEL', (self.destination / 'preparation-receipt.json').read_text())
 
   def test_cli_rejection_creates_no_destination_and_no_traceback(self):

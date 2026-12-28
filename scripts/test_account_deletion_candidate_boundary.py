@@ -1,4 +1,4 @@
-"""Local phase-one SQL must not enter the already-reviewed online migration path."""
+"""The reviewed chain excludes disposable SQL even under a renamed file."""
 from pathlib import Path
 import shutil
 import tempfile
@@ -8,15 +8,21 @@ import staging_migration_preview as preview
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CANDIDATE = ROOT / "supabase/candidates/20261223000100_account_deletion_phase_one.sql"
+CANDIDATE = ROOT / "supabase/candidates/20261223000200_disposable_option_b_adapter.sql"
 
 
 class CandidateBoundaryTest(unittest.TestCase):
-    def test_candidate_is_not_in_the_byte_verified_staging_catalog(self):
-        self.assertTrue(CANDIDATE.is_file())
+    def test_only_reviewed_phase_three_sql_follows_staging_baseline(self):
         catalog = preview.migration_bytes(ROOT)
-        self.assertNotIn(CANDIDATE.name, catalog)
-        self.assertNotIn(CANDIDATE.read_bytes(), catalog.values())
+        self.assertEqual(list(catalog)[52:], [
+            "20261223000100_account_deletion_phase_one.sql",
+            "20261224000100_account_deletion_option_b_settlement.sql",
+            "20261228000100_private_media_auth_v2_200_0.sql",
+            "20261228000200_account_access_lock.sql",
+        ])
+        for candidate in CANDIDATE.parent.glob("*.sql"):
+            self.assertNotIn(candidate.name, catalog)
+            self.assertNotIn(candidate.read_bytes(), catalog.values())
 
     def test_moving_candidate_into_migrations_requires_separate_review(self):
         with tempfile.TemporaryDirectory() as d:

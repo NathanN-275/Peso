@@ -13,10 +13,10 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl, unquote, urlsplit, urlencode
 
 
-CATALOG_SHA256 = "6c64b9fe49222f558c8399d568ab6491d748b5f0e262af5c4fb6cf01578ece7a"
+CATALOG_SHA256 = "ec5e75d5c95859c12f4ea17503487751d90c64e4efb733214b490ce5c77bafbd"
 AZURE_HISTORY = "202608300001_azure_analysis_queue_scaler.sql"
 VERSION = "2.98.2"
-REVIEWED_SOURCE = "f583a61114f7cd9285ae5cd830a3e9a6b6434955"
+REVIEWED_SOURCE = "f59c0a0f9263747dcf646cb813e625c0762845a1"
 REGULAR_MIGRATION = re.compile(r"([0-9]{12,14})_([a-z][a-z0-9_]*)\.sql\Z", re.ASCII)
 DRY_RUN_LINES = [
   "DRY RUN: migrations will *not* be pushed to the database.",
@@ -74,7 +74,7 @@ def migration_bytes(root):
   require(sha(raw) == CATALOG_SHA256, "unreviewed_catalog")
   catalog = parse_json(raw)["catalog"]
   names = [item["file"] for item in catalog]
-  require(len(names) == 52 and names == sorted(set(names)) and AZURE_HISTORY in names,
+  require(len(names) == 56 and names == sorted(set(names)) and AZURE_HISTORY in names,
           "invalid_reviewed_catalog")
   require(len({migration_identity(n)["version"] for n in names}) == len(names),
           "invalid_reviewed_catalog")
@@ -102,7 +102,7 @@ def require_exact_history(names, observation):
 
 
 def verify_evidence(names, before, dry_run, after):
-  require(len(names) == 52 and AZURE_HISTORY in names, "invalid_reviewed_catalog")
+  require(len(names) == 56 and AZURE_HISTORY in names, "invalid_reviewed_catalog")
   require_exact_history(names, parse_json(before))
   require_exact_history(names, parse_json(after))
   require(isinstance(dry_run, str) and len(dry_run) <= MAX_EVIDENCE_BYTES, "unexpected_dry_run_result")
@@ -110,7 +110,7 @@ def verify_evidence(names, before, dry_run, after):
   if len(lines) >= 2 and lines[-1] == UPGRADE_GUIDE and UPGRADE_NOTICE.fullmatch(lines[-2]):
     lines = lines[:-2]
   require(lines == DRY_RUN_LINES, "unexpected_dry_run_result")
-  return {"applied": 52, "pending": 0, "ledger_unchanged": True, "approval_granted": False}
+  return {"applied": len(names), "pending": 0, "ledger_unchanged": True, "approval_granted": False}
 
 STAGING_ROLE = "peso_staging_ledger_reader.iseqgaewjpjcxrndibep"
 STAGING_HOST = "aws-0-us-west-2.pooler.supabase.com"

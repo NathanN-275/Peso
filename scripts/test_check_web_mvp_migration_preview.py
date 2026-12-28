@@ -52,7 +52,7 @@ class CheckWebMvpMigrationPreviewTest(unittest.TestCase):
   def test_confirms_exact_preview_and_hashes_original_bytes(self):
     self.assertEqual(self.verify(), {
       'dryRunLogSha256': digest(self.log.read_bytes()),
-      'pendingMigrations': 30,
+      'pendingMigrations': 34,
     })
 
   def test_accepts_known_upgrade_advice_as_exact_optional_suffix(self):

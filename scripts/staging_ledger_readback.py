@@ -19,7 +19,7 @@ POOL_USER = ROLE + ".iseqgaewjpjcxrndibep"
 
 # A single statement/snapshot. No caller-controlled SQL and no client-side
 # read-only override: reject an otherwise writable default rather than masking it.
-# LIMIT 53 detects extra rows without returning an unbounded ledger.
+# LIMIT 57 detects extra rows without returning an unbounded ledger.
 READBACK = """
 SELECT pg_catalog.json_build_object(
   'database', pg_catalog.current_database(), 'session_role', session_user, 'effective_role', current_user,
@@ -29,7 +29,7 @@ SELECT pg_catalog.json_build_object(
     SELECT pg_catalog.json_agg(pg_catalog.json_build_object('version', v, 'name', n)
                                ORDER BY v COLLATE pg_catalog."C")
     FROM (SELECT version AS v, name AS n FROM supabase_migrations.schema_migrations
-          ORDER BY version COLLATE pg_catalog."C" LIMIT 53) rows
+          ORDER BY version COLLATE pg_catalog."C" LIMIT 57) rows
   ) END
 )
 FROM (
