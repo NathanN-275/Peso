@@ -202,6 +202,7 @@ function contextFixture(overrides = {}, checkAccountAccess = async () => {}) {
   const publish = (next) => { snapshot = next; for (const fn of listeners) fn(next); };
   const h = reactHarness('context/AuthContext.tsx', { '../lib/supabase': controller,
     '../lib/backendApi': { checkAccountAccess, BackendHttpError },
+    '../lib/accountDeletionStatus': load('lib/accountDeletionStatus.ts', {}),
     '../lib/privateMediaLogout': { getPrivateMediaSessionKey: (token) => token ?? null },
     '../lib/profile': { async ensureOwnProfile(user, token) { profile.push([user, token]); } } });
   return { ...h, publish, profile, waits, accountUpdates, controller, value: () => h.render().props.value };
@@ -555,4 +556,45 @@ test('disabled transition retry adds no provider session read or global choice',
   await f.api.retryAuthSessionTransition();
   assert.equal(f.events.includes('getSession'), false); assert.deepEqual(f.logoutIntents, []);
   assert.equal(f.events.includes('retry'), true);
+});
+
+test('unconfirmed deletion notice survives gate remount and active readback for only the same owner', async () => {
+  let responseStatus = 200;
+  const f = contextFixture({}, async () => { if (responseStatus !== 200) throw new BackendHttpError(responseStatus); });
+  const hasNotice = () => nodes(f.render()).some(n => typeof n.props?.children === 'string'
+    && n.props.children.includes("couldn't confirm the deletion outcome") && n.props.children.includes('support@usepeso.com'));
+  const hasApp = () => nodes(f.render()).some(n => n.props?.children === 'application-children');
+  f.render(); f.effects(); await tick();
+  assert.ok(hasApp());
+  f.value().recheckAccountAccess('deletion_unconfirmed');
+  assert.equal(hasApp(), false); assert.ok(hasNotice());
+  responseStatus = 401;
+  f.publish(ready(A, 2, 'TOKEN_REFRESHED')); await tick();
+  assert.equal(hasApp(), false); assert.ok(hasNotice());
+  responseStatus = 200;
+  f.publish(ready(A, 3, 'TOKEN_REFRESHED')); await tick();
+  assert.ok(hasApp()); assert.ok(hasNotice());
+  f.publish(ready(B, 4)); await tick();
+  assert.ok(hasApp()); assert.equal(hasNotice(), false);
+  f.publish(ready(A, 5)); await tick();
+  assert.equal(hasNotice(), false);
+  f.value().recheckAccountAccess('deletion_unconfirmed');
+  f.publish(ready(null, 6, 'SIGNED_OUT')); await tick();
+  f.publish(ready(A, 7)); await tick();
+  assert.equal(hasNotice(), false);
+});
+
+test('confirmed deletion notice remains on the gate when signout or a stale recheck cannot finish', async () => {
+  const f = contextFixture({ signOutWithPrivateMedia: async () => ({ error: new Error('synthetic signout failure') }) });
+  const hasIdentityNotice = () => nodes(f.render()).some(n => typeof n.props?.children === 'string'
+    && n.props.children.includes('Profile and sign-in removal were reported') && n.props.children.includes('not yet been verified'));
+  const hasApp = () => nodes(f.render()).some(n => n.props?.children === 'application-children');
+  f.render(); f.effects(); await tick();
+  f.value().lockDeletedAccount('identity_removed');
+  await assert.rejects(f.value().signOut(), /synthetic signout failure/);
+  assert.ok(hasIdentityNotice()); assert.equal(hasApp(), false);
+  f.value().recheckAccountAccess('deletion_unconfirmed');
+  assert.ok(hasIdentityNotice()); assert.equal(hasApp(), false);
+  f.publish(ready(B, 2)); await tick();
+  assert.ok(hasApp()); assert.equal(hasIdentityNotice(), false);
 });

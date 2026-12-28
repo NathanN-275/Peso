@@ -7,6 +7,7 @@ import { supabase, supabaseConfigError, supabaseAuthUrl, signOutWithPrivateMedia
 import { getPrivateMediaSessionKey } from '../lib/privateMediaLogout';
 import { BackendHttpError, checkAccountAccess } from '../lib/backendApi';
 import { ensureOwnProfile } from '../lib/profile';
+import { ACCOUNT_DELETION_UNCONFIRMED, accountDeletionNoticeText, type AccountDeletionNotice } from '../lib/accountDeletionStatus';
 
 type AuthContextValue = {
   session: Session | null;
@@ -33,8 +34,8 @@ type AuthContextValue = {
   resetPasswordForEmail: (email: string, captchaToken: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
   activatePasswordRecoveryMode: (expectedSessionKey: string | null) => boolean;
-  lockDeletedAccount: () => void;
-  recheckAccountAccess: () => void;
+  lockDeletedAccount: (notice?: AccountDeletionNotice) => void;
+  recheckAccountAccess: (reason?: 'deletion_unconfirmed') => void;
   signOut: () => Promise<void>;
 };
 
@@ -159,6 +160,7 @@ function getAuthRedirectUrl(route: 'login' | 'reset' = 'reset') {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState(getAcceptedAuthSnapshot);
   const [access, setAccess] = useState<{ owner: string; status: 'active' | 'locked' | 'unavailable' } | null>(null);
+  const [deletionNotice, setDeletionNotice] = useState<{ owner: string; notice: AccountDeletionNotice | 'unconfirmed' } | null>(null);
   const [accessRetry, setAccessRetry] = useState(0);
   const [logoutFailed, setLogoutFailed] = useState(false);
   const [initializationError, setInitializationError] = useState<string | null>(null);
@@ -176,6 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!active) return;
       setSnapshot(next);
       if (next.status !== 'ready') return;
+      setDeletionNotice(previous => previous?.owner === next.session?.user.id ? previous : null);
       if (!next.session) {
         setAccess(null);
         setLogoutFailed(false);
@@ -366,14 +369,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setPasswordRecoveryMode(true);
       return true;
     },
-    recheckAccountAccess() {
+    recheckAccountAccess(reason) {
       if (session && getAcceptedAuthSnapshot().session?.user.id === session.user.id) {
-        setAccess(null);
+        const owner = session.user.id;
+        if (reason === 'deletion_unconfirmed') {
+          setDeletionNotice(previous => previous?.owner === owner && previous.notice !== 'unconfirmed'
+            ? previous : { owner, notice: 'unconfirmed' });
+        }
+        // A recheck must never reopen a locally confirmed permanent lock.
+        setAccess(previous => previous?.owner === owner && previous.status === 'locked' ? previous : null);
         setAccessRetry(n => n + 1);
       }
     },
-    lockDeletedAccount() {
+    lockDeletedAccount(notice = 'locked_pending') {
       if (session && getAcceptedAuthSnapshot().session?.user.id === session.user.id) {
+        setDeletionNotice({ owner: session.user.id, notice });
         setAccess({ owner: session.user.id, status: 'locked' });
       }
     },
@@ -407,6 +417,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const accountStatus = session && access?.owner === session.user.id ? access.status : null;
+  const ownerNotice = session && deletionNotice?.owner === session.user.id ? deletionNotice.notice : null;
+  const deletionMessage = accountStatus === 'locked'
+    ? accountDeletionNoticeText(ownerNotice)
+    : ownerNotice === 'unconfirmed' ? ACCOUNT_DELETION_UNCONFIRMED : null;
   if (session && !transitionVisible && accountStatus !== 'active') {
     const locked = accountStatus === 'locked';
     return (
@@ -415,11 +429,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           <Text accessibilityRole="header" style={transitionStyles.title}>
             {locked ? 'Account locked' : accountStatus ? 'Account check unavailable' : 'Checking account access…'}
           </Text>
-          {locked && <Text selectable style={transitionStyles.message}>
-            Deletion is in progress. For help with cleanup, email support@usepeso.com.
-          </Text>}
+          {deletionMessage && <Text accessibilityRole="alert" selectable style={transitionStyles.message}>{deletionMessage}</Text>}
           {accountStatus === 'unavailable' && <Pressable accessibilityRole="button" style={transitionStyles.button}
-            onPress={value.recheckAccountAccess}>
+            onPress={() => value.recheckAccountAccess()}>
             <Text style={transitionStyles.buttonText}>Retry account check</Text>
           </Pressable>}
           {logoutFailed && <Text accessibilityRole="alert" style={transitionStyles.message}>Sign-out failed. Please retry.</Text>}
@@ -439,6 +451,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider value={value}>
       <View style={transitionStyles.root}>
+        {!transitionVisible && accountStatus === 'active' && deletionMessage &&
+          <Text accessibilityRole="alert" selectable style={transitionStyles.deletionNotice}>{deletionMessage}</Text>}
         <View style={[transitionStyles.root, transitionVisible && transitionStyles.hidden]}>{children}</View>
         {transitionVisible && <View style={transitionStyles.panel} accessibilityViewIsModal>
           <Text accessibilityRole="header" style={transitionStyles.title}>Finishing your sign-in change</Text>
@@ -469,6 +483,7 @@ export function useAuth() {
 const transitionStyles = StyleSheet.create({
   root: { flex: 1 },
   hidden: { display: 'none' },
+  deletionNotice: { color: '#FFFFFF', backgroundColor: '#1B2333', padding: 12, textAlign: 'center' },
   panel: { flex: 1, minHeight: 320, justifyContent: 'center', alignItems: 'center', padding: 28,
     gap: 18, backgroundColor: '#07090D' },
   title: { color: '#FFFFFF', fontSize: 22, fontWeight: '600', textAlign: 'center' },

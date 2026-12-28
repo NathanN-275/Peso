@@ -901,7 +901,10 @@ export type AccountDeleteResult = {
   fenced_at?: string | null;
   replayed?: boolean;
   pending_buckets?: string[];
+  access_locked?: boolean;
+  profile_deleted?: boolean;
   auth_deleted?: boolean;
+  cleanup_verified?: boolean;
 };
 
 export async function deleteAccount(accessToken: string) {
