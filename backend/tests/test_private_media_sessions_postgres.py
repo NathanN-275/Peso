@@ -67,6 +67,24 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
       connection.execute(self.psycopg.sql.SQL("set role {}").format(self.psycopg.sql.Identifier(role)))
       return connection.execute("select public.private_media_session_is_live_since(%s::uuid,%s::uuid,%s::timestamptz)", (USER, SESSION, cutoff)).fetchone()[0]
 
+  def test_candidate_requires_new_attestation_and_known_aal(self):
+    candidate = Path(__file__).resolve().parents[2] / "supabase/candidates/20261228000100_private_media_auth_v2_200_0.sql"
+    # Roll back the candidate so the other tests still exercise the deployed migration.
+    with self.connection.transaction(force_rollback=True):
+      sql = candidate.read_text().split("\nbegin;\n", 1)[1].strip()
+      self.assertTrue(sql.endswith("commit;"))
+      self.connection.execute(sql.removesuffix("commit;"))
+      query = "select public.private_media_session_is_live(%s, %s)"
+      self.assertIs(self.connection.execute(query, (USER, SESSION)).fetchone()[0], False)
+      release = "https://github.com/supabase/auth/commit/2732acc2ae3ded09b71f5964decc631b8a2fe6bb"
+      self.policy(auth_version="v2.200.0", auth_source_commit=release.rsplit("/", 1)[1])
+      for aal, expected in ((None, False), ("aal1", True), ("aal2", True), ("aal3", False)):
+        with self.subTest(aal=aal):
+          self.connection.execute("update auth.sessions set aal = %s", (aal,))
+          self.connection.execute("set local role service_role")
+          self.assertIs(self.connection.execute(query, (USER, SESSION)).fetchone()[0], expected)
+          self.connection.execute("reset role")
+
   def test_cutoff_helper_requires_strictly_newer_live_session(self):
     created = self.connection.execute("select created_at from auth.sessions where id = %s", (SESSION,)).fetchone()[0]
     from datetime import timedelta
