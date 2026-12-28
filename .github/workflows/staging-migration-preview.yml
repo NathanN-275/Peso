@@ -75,7 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B scripts/staging_migration_preview.py \
-            --source f59c0a0f9263747dcf646cb813e625c0762845a1 \
+            --source 33850ca00914e981f45ab619654a9e457606a583 \
             --cli "$PESO_STAGING_CLI" \
             --psql "$PESO_STAGING_PSQL" \
             --ca "$PESO_STAGING_CA"

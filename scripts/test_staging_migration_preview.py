@@ -102,7 +102,7 @@ class StagingEvidence(unittest.TestCase):
             "database": "postgres", "owner": "peso_staging_ledger_reader", "transaction_read_only": "on",
             "default_read_only": "on", "history": history,
         }).encode()
-        source = "f59c0a0f9263747dcf646cb813e625c0762845a1"
+        source = "33850ca00914e981f45ab619654a9e457606a583"
         synthetic = secrets.token_hex(16)
         url = fixture_url(synthetic)
         calls = []

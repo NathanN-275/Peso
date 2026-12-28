@@ -13,10 +13,10 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl, unquote, urlsplit, urlencode
 
 
-CATALOG_SHA256 = "ec5e75d5c95859c12f4ea17503487751d90c64e4efb733214b490ce5c77bafbd"
+CATALOG_SHA256 = "e3dbca0a3795629aa5f82adaa6bc7f139707956cb2df1e01c224aaecc9949927"
 AZURE_HISTORY = "202608300001_azure_analysis_queue_scaler.sql"
 VERSION = "2.98.2"
-REVIEWED_SOURCE = "f59c0a0f9263747dcf646cb813e625c0762845a1"
+REVIEWED_SOURCE = "33850ca00914e981f45ab619654a9e457606a583"
 REGULAR_MIGRATION = re.compile(r"([0-9]{12,14})_([a-z][a-z0-9_]*)\.sql\Z", re.ASCII)
 DRY_RUN_LINES = [
   "DRY RUN: migrations will *not* be pushed to the database.",
