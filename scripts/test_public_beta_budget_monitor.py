@@ -231,7 +231,7 @@ class MonitorTests(unittest.TestCase):
                 settings = {
                     "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "production-fixture",
                     "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "staging-fixture",
-                    "PESO_BUDGET_EMAIL_ADDRESS": "operator@example.invalid",
+                    "PESO_BUDGET_EMAIL_ADDRESS": "operator+alerts@example.invalid",
                     "PESO_BUDGET_GMAIL_APP_PASSWORD": "fixture-password",
                     "PESO_RENDER_BILLING_JSON": entry("1.00", "2.00"),
                     "PESO_SUPABASE_BILLING_JSON": entry("1.00", "2.00"),
@@ -576,6 +576,45 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(main(), 1)
         self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
 
+    def test_unusable_sender_config_stops_even_below_first_alert(self):
+        # No milestone is due: validate local configuration before reporting a
+        # healthy measurement, not only when SMTP eventually needs the sender.
+        for environment in ("staging", "production"):
+            for address, password in (
+                ("operator@@example.invalid", "fixture-password"),
+                ("operator@", "fixture-password"),
+                ("operator+alerts@example.invalid", "   "),
+            ):
+                with self.subTest(environment=environment, address=address):
+                    rpc = FakeRpc()
+                    settings = {
+                        "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "production-fixture",
+                        "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "staging-fixture",
+                        "PESO_BUDGET_EMAIL_ADDRESS": address,
+                        "PESO_BUDGET_GMAIL_APP_PASSWORD": password,
+                        "PESO_RENDER_BILLING_JSON": entry("1.00", "2.00"),
+                        "PESO_SUPABASE_BILLING_JSON": entry("1.00", "2.00"),
+                        "PESO_NETLIFY_BILLING_JSON": entry("1.00", "2.00"),
+                    }
+                    out, err = StringIO(), StringIO()
+                    with (
+                        patch.dict(os.environ, settings, clear=True),
+                        patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc) as rpc_cls,
+                        patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp,
+                        patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                        redirect_stdout(out), redirect_stderr(err),
+                    ):
+                        mock_dt.now.return_value = NOW
+                        mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                        self.assertEqual(main(["--environment", environment]), 1)
+                    rpc_cls.assert_called_once_with(f"{environment}-fixture", environment=environment)
+                    self.assertEqual(rpc.calls, [("disable_video_upload_admission", {})])
+                    smtp.assert_not_called()
+                    self.assertNotIn("measured", out.getvalue())
+                    self.assertIn("Budget monitor failed", err.getvalue())
+                    self.assertNotIn(address, err.getvalue())
+                    self.assertNotIn("fixture-password", err.getvalue())
+
     def test_overhead_costs_trigger_stop_and_reject_bad_items(self):
         rpc = FakeRpc()
         entries = {"render": entry("10.00", "45.00"), "supabase": entry(), "netlify": entry()}
@@ -594,32 +633,140 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_overhead(bad)
 
-    def test_check_freshness_fails_closed_when_stale_or_missing(self):
-        rpc = FakeRpc()
-        output = StringIO()
-        with patch.dict(os.environ, {
-            "PESO_BUDGET_LAST_RUN_AT": (NOW - timedelta(hours=3)).isoformat(),
-            "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "test-staging-key",
-        }), patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc), patch(
-            "run_public_beta_budget_monitor.datetime"
-        ) as mock_dt, redirect_stdout(output):
-            mock_dt.now.return_value = NOW
-            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
-            self.assertEqual(main(["--environment", "staging", "--check-freshness"]), 1)
-        self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
-        self.assertEqual(json.loads(output.getvalue())["shutdown_called"], True)
+    def test_freshness_boundary_and_invalid_heartbeat_use_only_the_selected_target(self):
+        keys = {
+            "staging": "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+            "production": "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+        }
+        cases = (
+            ((NOW - timedelta(hours=2)).isoformat(), True, 7200),
+            ((NOW + timedelta(seconds=30)).isoformat(), True, -30),
+            ((NOW - timedelta(hours=2, seconds=1)).isoformat(), False, 7201),
+            ((NOW + timedelta(seconds=31)).isoformat(), False, -31),
+            (None, False, None),
+            ("", False, None),
+            ("not-a-timestamp", False, None),
+            (NOW.replace(tzinfo=None).isoformat(), False, None),
+        )
+        for environment, key in keys.items():
+            for heartbeat, fresh, age in cases:
+                with self.subTest(environment=environment, heartbeat=heartbeat):
+                    out, err = StringIO(), StringIO()
+                    settings = {name: f"fixture-{target}-key" for target, name in keys.items()}
+                    if heartbeat is not None:
+                        settings["PESO_BUDGET_LAST_RUN_AT"] = heartbeat
+                    with (
+                        patch.dict(os.environ, settings, clear=True),
+                        patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                        patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                        patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp,
+                        redirect_stdout(out),
+                        redirect_stderr(err),
+                    ):
+                        mock_dt.now.return_value = NOW
+                        mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                        result = main(["--environment", environment, "--check-freshness"])
+                    self.assertEqual(result, 0 if fresh else 1)
+                    report = {"mode": "check-freshness", "environment": environment,
+                              "fresh": fresh, "age_seconds": age}
+                    if fresh:
+                        rpc.assert_not_called()
+                    else:
+                        rpc.assert_called_once_with(settings[key], environment=environment)
+                        rpc.return_value.assert_called_once_with("disable_video_upload_admission", {})
+                        report.update(shutdown_attempted=True, shutdown_called=True,
+                                      shutdown_acknowledged=True)
+                    smtp.assert_not_called()
+                    self.assertEqual(json.loads(out.getvalue()), report)
+                    self.assertEqual(err.getvalue(), "")
 
-        fresh_out = StringIO()
-        with patch.dict(os.environ, {
-            "PESO_BUDGET_LAST_RUN_AT": (NOW - timedelta(minutes=30)).isoformat(),
-        }), patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc_cls, patch(
-            "run_public_beta_budget_monitor.datetime"
-        ) as mock_dt, redirect_stdout(fresh_out):
-            mock_dt.now.return_value = NOW
-            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
-            self.assertEqual(main(["--environment", "staging", "--check-freshness"]), 0)
-        rpc_cls.assert_not_called()
-        self.assertEqual(json.loads(fresh_out.getvalue())["fresh"], True)
+    def test_freshness_missing_target_key_never_falls_back_to_other_environment(self):
+        keys = {
+            "staging": "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+            "production": "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+        }
+        for environment in keys:
+            with self.subTest(environment=environment):
+                out, err = StringIO(), StringIO()
+                settings = {
+                    name: "fixture-opposite-key" for target, name in keys.items()
+                    if target != environment
+                }
+                with (
+                    patch.dict(os.environ, settings, clear=True),
+                    patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                    patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp,
+                    redirect_stdout(out),
+                    redirect_stderr(err),
+                ):
+                    result = main(["--environment", environment, "--check-freshness"])
+                self.assertEqual(result, 1)
+                rpc.assert_not_called()
+                smtp.assert_not_called()
+                self.assertEqual(json.loads(out.getvalue()), {
+                    "mode": "check-freshness",
+                    "environment": environment,
+                    "fresh": False,
+                    "age_seconds": None,
+                    "shutdown_attempted": False,
+                    "shutdown_called": False,
+                    "shutdown_acknowledged": False,
+                })
+                self.assertIn("could not confirm intake shutdown", err.getvalue())
+                self.assertNotIn("fixture-opposite-key", out.getvalue() + err.getvalue())
+
+    def test_freshness_shutdown_error_is_redacted_and_unconfirmed(self):
+        keys = {
+            "staging": "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+            "production": "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY",
+        }
+        cases = (
+            ((NOW - timedelta(hours=3)).isoformat(), 10800),
+            (None, None),
+            ("not-a-timestamp", None),
+        )
+        for environment, key in keys.items():
+            for heartbeat, age in cases:
+                for error_at in ("client_setup", "request"):
+                    with self.subTest(environment=environment, heartbeat=heartbeat, error_at=error_at):
+                        out, err = StringIO(), StringIO()
+                        settings = {name: f"fixture-{target}-key" for target, name in keys.items()}
+                        if heartbeat is not None:
+                            settings["PESO_BUDGET_LAST_RUN_AT"] = heartbeat
+                        with (
+                            patch.dict(os.environ, settings, clear=True),
+                            patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                            patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                            patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp,
+                            redirect_stdout(out),
+                            redirect_stderr(err),
+                        ):
+                            mock_dt.now.return_value = NOW
+                            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                            # An error may occur before sending, or after a remote
+                            # commit whose response was lost. Neither confirms stop.
+                            failing = rpc if error_at == "client_setup" else rpc.return_value
+                            failing.side_effect = RuntimeError("private provider detail")
+                            result = main(["--environment", environment, "--check-freshness"])
+                        self.assertEqual(result, 1)
+                        rpc.assert_called_once_with(settings[key], environment=environment)
+                        if error_at == "request":
+                            rpc.return_value.assert_called_once_with("disable_video_upload_admission", {})
+                        else:
+                            rpc.return_value.assert_not_called()
+                        smtp.assert_not_called()
+                        self.assertEqual(json.loads(out.getvalue()), {
+                            "mode": "check-freshness",
+                            "environment": environment,
+                            "fresh": False,
+                            "age_seconds": age,
+                            "shutdown_attempted": True,
+                            "shutdown_called": None,
+                            "shutdown_acknowledged": False,
+                        })
+                        self.assertIn("could not confirm intake shutdown", err.getvalue())
+                        for private in ("private provider detail", *settings.values()):
+                            self.assertNotIn(private, out.getvalue() + err.getvalue())
 
     def test_staging_budget_workflow_targets_staging_environment(self):
         from pathlib import Path

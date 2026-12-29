@@ -92,7 +92,7 @@ def validate_manifest(manifest):
           and re.fullmatch(r'[a-f0-9]{40}', manifest['evidenceBaseCommit']),
           'Migration evidence base is invalid.')
   catalog = manifest['catalog']
-  require(type(catalog) is list and len(catalog) == 52, 'Migration catalog differs from the reviewed scope.')
+  require(type(catalog) is list and len(catalog) == 56, 'Migration catalog differs from the reviewed scope.')
   names = []
   for row in catalog:
     require(type(row) is dict and set(row) == {'file', 'sha256'}, 'Catalog row is invalid.')
@@ -101,7 +101,7 @@ def validate_manifest(manifest):
             'Catalog hash is invalid.')
     names.append(row['file'])
   require(names == sorted(set(names))
-          and len({migration_name(name)['version'] for name in names}) == 52,
+          and len({migration_name(name)['version'] for name in names}) == 56,
           'Migration catalog must be ordered with unique versions.')
   excluded = manifest['excludedMigrations']
   require(type(excluded) is list and len(excluded) == 1 and type(excluded[0]) is dict
@@ -116,7 +116,7 @@ def validate_manifest(manifest):
           'Selected migrations must contain the complete reviewed MVP chain.')
   applied = validate_history_rows(manifest['observedHistory'])
   require(applied == selected[:21] and manifest['expectedPendingMigrations'] == selected[21:]
-          and len(manifest['expectedPendingMigrations']) == 30,
+          and len(manifest['expectedPendingMigrations']) == 34,
           'Reviewed applied and pending migration boundaries are inconsistent.')
   config = manifest['sourceConfig']
   require(config is None or (type(config) is dict and set(config) == {'file', 'sha256'}

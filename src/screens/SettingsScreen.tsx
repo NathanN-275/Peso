@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Platform,
   Pressable,
@@ -17,6 +18,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { BackendHttpError, deleteAccount } from '../../lib/backendApi';
+import { ACCOUNT_DELETION_UNCONFIRMED, accountDeletionNoticeText, getAccountDeletionNotice } from '../../lib/accountDeletionStatus';
 import { getPrivateMediaEpoch, registerPrivateMediaRelease } from '../../lib/privateMediaLifecycle';
 import {
   getProfileDisplayName,
@@ -47,7 +49,6 @@ type SettingsScreenProps = {
   onAddPress?: () => void;
   onProfilePress?: () => void;
   onManageSavedVideos?: () => void;
-  onAccountDeleted?: () => void;
 };
 
 const DELETE_CONFIRMATION_TEXT = 'DELETE';
@@ -119,9 +120,8 @@ export default function SettingsScreen({
   onAddPress,
   onProfilePress,
   onManageSavedVideos,
-  onAccountDeleted,
 }: SettingsScreenProps) {
-  const { session, user, mediaSessionKey, signOut } = useAuth();
+  const { session, user, mediaSessionKey, signOut, lockDeletedAccount, recheckAccountAccess } = useAuth();
   const mounted = useRef(true);
   const profileImageAbort = useRef<AbortController | null>(null);
   const currentSessionKey = useRef(mediaSessionKey);
@@ -413,7 +413,7 @@ export default function SettingsScreen({
   };
 
   const handleDeleteAccount = async () => {
-    if (!session?.access_token || deleteConfirmation !== DELETE_CONFIRMATION_TEXT) {
+    if (deletingAccount || !session?.access_token || deleteConfirmation !== DELETE_CONFIRMATION_TEXT) {
       return;
     }
 
@@ -421,16 +421,19 @@ export default function SettingsScreen({
     clearMessages();
 
     try {
-      await deleteAccount(session.access_token);
+      const result = await deleteAccount(session.access_token);
+      const notice = getAccountDeletionNotice(result);
+      if (!notice) throw new Error(ACCOUNT_DELETION_UNCONFIRMED);
+      lockDeletedAccount(notice);
+      Alert.alert('Account locked', accountDeletionNoticeText(notice));
       try {
         await signOut();
       } catch {
-        // Deleted auth users may already be invalidated by the backend.
+        return;
       }
       setDeleteDialogVisible(false);
-      onAccountDeleted?.();
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to delete account.');
+    } catch {
+      recheckAccountAccess('deletion_unconfirmed');
     } finally {
       setDeletingAccount(false);
     }
@@ -596,7 +599,7 @@ export default function SettingsScreen({
         <SettingsAction
           icon="trash-outline"
           label="Delete Account"
-          detail="Remove profile, videos, and auth account"
+          detail="Lock account access and request data removal"
           destructive
           onPress={() => {
             setDeleteConfirmation('');
@@ -669,12 +672,13 @@ export default function SettingsScreen({
           <View style={styles.deleteOverlay} accessibilityViewIsModal>
             <Pressable
               accessibilityLabel="Close delete account confirmation"
+              disabled={deletingAccount}
               onPress={() => setDeleteDialogVisible(false)}
               style={StyleSheet.absoluteFill}
             />
             <View style={styles.deleteDialog}>
               <Text style={styles.deleteTitle}>Delete Account</Text>
-              <Text style={styles.deleteCopy}>Type DELETE to confirm.</Text>
+              <Text style={styles.deleteCopy}>Type DELETE to request permanent account deletion. Access stays locked once accepted; file or sign-in removal may remain pending.</Text>
               <TextInput
                 value={deleteConfirmation}
                 onChangeText={setDeleteConfirmation}

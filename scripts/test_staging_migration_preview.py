@@ -10,7 +10,7 @@ import staging_migration_preview as preview
 
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGING_APPLIED = 52
+STAGING_TARGET = 56
 AZURE_VERSION = "202608300001"
 NO_PENDING = ("DRY RUN: migrations will *not* be pushed to the database.\n"
               "Connecting to remote database...\nRemote database is up to date.\n")
@@ -30,9 +30,9 @@ class StagingEvidence(unittest.TestCase):
         history = [{"version": name.split("_", 1)[0], "name": name.split("_", 1)[1][:-4]}
                    for name in names]
         report = preview.verify_evidence(names, json.dumps(history), NO_PENDING, json.dumps(history))
-        self.assertEqual(len(names), STAGING_APPLIED)
+        self.assertEqual(len(names), STAGING_TARGET)
         self.assertTrue(any(row["version"] == AZURE_VERSION for row in history))
-        self.assertEqual(report, {"applied": 52, "pending": 0, "ledger_unchanged": True,
+        self.assertEqual(report, {"applied": 56, "pending": 0, "ledger_unchanged": True,
                                   "approval_granted": False})
 
     def test_history_mutation_rename_pending_or_no_banner_fail_closed(self):
@@ -41,6 +41,7 @@ class StagingEvidence(unittest.TestCase):
                    for name in names]
         after = [*history[:-1], {**history[-1], "name": "unexpected"}]
         cases = [
+            (json.dumps(history[:52]), NO_PENDING, json.dumps(history[:52])),
             (json.dumps(history[1:]), NO_PENDING, json.dumps(history)),
             (json.dumps(history), NO_PENDING, json.dumps(after)),
             (json.dumps(history), NO_PENDING.replace("Remote database is up to date.",
@@ -101,7 +102,7 @@ class StagingEvidence(unittest.TestCase):
             "database": "postgres", "owner": "peso_staging_ledger_reader", "transaction_read_only": "on",
             "default_read_only": "on", "history": history,
         }).encode()
-        source = "f583a61114f7cd9285ae5cd830a3e9a6b6434955"
+        source = "33850ca00914e981f45ab619654a9e457606a583"
         synthetic = secrets.token_hex(16)
         url = fixture_url(synthetic)
         calls = []
@@ -180,7 +181,7 @@ class StagingEvidence(unittest.TestCase):
             copy(ROOT / "config/web-mvp-migrations.json", catalog)
             migrations = root / "supabase/migrations"
             copytree(ROOT / "supabase/migrations", migrations)
-            self.assertEqual(len(preview.migration_bytes(root)), 52)
+            self.assertEqual(len(preview.migration_bytes(root)), 56)
             unexpected = migrations / "209901010000_synthetic.sql"
             unexpected.write_text("-- fixture")
             with self.assertRaisesRegex(preview.Blocked, "migration_directory_drift"):

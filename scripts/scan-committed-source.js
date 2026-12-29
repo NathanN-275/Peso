@@ -14,10 +14,10 @@ const REVIEWED_OCCURRENCES = [
   // Public Render service ID for Option A isolated staging rehearsal API (2026-12-26).
   {
     "file": "scripts/check_staging_activation.py",
-    "line": 85,
+    "line": 86,
     "startColumn": 2,
     "endColumn": 63,
-    "fileSha256": "38e8078bae5e00cb4e6eb97a108f34791cba0ba7bc21153a878a4d1fc5ae5a24",
+    "fileSha256": "393280a6d86dd099902e70e919e88ca4a6a9fe83260a118ddfd17f3e7676c5fb",
     "lineSha256": "892739173a9f2c19bfced4929f090e3bd496479d5ee47b2bf93a446b0e810945",
     "redactedMatch": "REVIEWED_REHEARSAL_API_SERVICE_ID = \"REDACTED\"",
     "classification": "reviewed-public-resource-id"
@@ -81,6 +81,17 @@ const REVIEWED_OCCURRENCES = [
     "endColumn": 76,
     "fileSha256": "fd7e09a635b9e1e4c5cff76f85036077b7bfbfd4cc49e77577e8927bc6152840",
     "lineSha256": "ed234739ade209f79d29d0794625a67fabffeb8b4810e1f691ad6e95665389a1",
+    "redactedMatch": "p.auth_source_commit = 'REDACTED'",
+    "classification": "reviewed-public-source-revision"
+  },
+  // Reviewed public GoTrue v2.200.0 release commit in migration (2026-12-28).
+  {
+    "file": "supabase/migrations/20261228000100_private_media_auth_v2_200_0.sql",
+    "line": 35,
+    "startColumn": 12,
+    "endColumn": 76,
+    "fileSha256": "aef6d65f3f7492de9bdbcd8feb1ff737fb5ab89d1a9e12e066a86fbdacca7d07",
+    "lineSha256": "deca5a5483a204275a616b757aaed5b0d12b88306d74126f7f25e8ed80e056b5",
     "redactedMatch": "p.auth_source_commit = 'REDACTED'",
     "classification": "reviewed-public-source-revision"
   }

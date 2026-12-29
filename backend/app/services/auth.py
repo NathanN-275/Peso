@@ -50,14 +50,41 @@ def _verify_bearer_user(authorization: str | None) -> tuple[str, str]:
   return str(user.id), token
 
 
-def get_current_user_id(
+def _require_active_owner(user_id: str) -> None:
+  try:
+    rows = get_supabase_admin_client().rpc(
+      "read_private_media_owner_deletion", {"p_user_id": user_id}
+    ).execute().data
+  except Exception:
+    raise HTTPException(503, "Unable to verify account access.") from None
+  if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+      or rows[0].get("owner_exists") is not True or "deleting_at" not in rows[0]):
+    raise HTTPException(503, "Unable to verify account access.")
+  if rows[0]["deleting_at"] is not None:
+    raise HTTPException(423, "Account access is disabled.")
+
+
+def get_current_user_id(authorization: str | None = Header(default=None)) -> str:
+  user_id, _ = _verify_bearer_user(authorization)
+  _require_active_owner(user_id)
+  return user_id
+
+
+# A lost response must not prevent the same verified owner from retrying deletion.
+def get_deletion_user_id(
   authorization: str | None = Header(default=None),
 ) -> str:
   user_id, _ = _verify_bearer_user(authorization)
   return user_id
 
 
-def get_current_auth_context(
+def get_current_auth_context(authorization: str | None = Header(default=None)) -> VerifiedAuthContext:
+  context = get_revocation_auth_context(authorization)
+  _require_active_owner(context.user_id)
+  return context
+
+
+def get_revocation_auth_context(
   authorization: str | None = Header(default=None),
 ) -> VerifiedAuthContext:
   # Decode only after Auth verified this exact token; live-session checks remain separate.

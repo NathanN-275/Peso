@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 TTL = timedelta(minutes=90)
 REQUIRED = frozenset({"render", "supabase", "netlify", "cloudflare", "other"})
+INTAKE_STOP_CENTS = 4_500
 CAP_CENTS = 5_000
 
 
@@ -84,6 +85,8 @@ def candidate(gate: Gate, evidence: Evidence, now: datetime) -> datetime:
         deadlines.append(observed + TTL)
     if type(gate.reserve_cents) is not int or not 0 < gate.reserve_cents < CAP_CENTS:
         raise ValueError("Positive headroom reserve is missing")
+    if projected >= INTAKE_STOP_CENTS:
+        raise ValueError("Projected monthly intake stop reached")
     if projected + gate.reserve_cents >= CAP_CENTS:
         raise ValueError("Insufficient all-in headroom")
     deadline = min(deadlines)

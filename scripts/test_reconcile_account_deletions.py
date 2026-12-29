@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
+import sys
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +12,7 @@ import unittest
 from reconcile_account_deletions import (
     PendingReconciliationItem,
     main,
+    staging_retry,
     reconcile_pending_items,
 )
 
@@ -48,7 +52,7 @@ class ReconcileAccountDeletionsTest(unittest.TestCase):
         self.assertEqual(report.errors, [])
         self.assertEqual(adapter.deleted_calls, [])
         self.assertEqual(marked, [])
-        self.assertEqual(report.outcomes[0]["status"], "would_delete_and_reconcile")
+        self.assertEqual(report.outcomes[0]["status"], "would_retry_visible_cleanup")
 
     def test_clean_delete_and_verify_reconciles_only_fenced_owner_prefix(self) -> None:
         adapter = FakeAdapter({"videos": [f"{USER_A}/clip.mp4", f"{USER_B}/keep.mp4"]})
@@ -62,11 +66,12 @@ class ReconcileAccountDeletionsTest(unittest.TestCase):
         self.assertEqual(adapter.objects["videos"], [f"{USER_B}/keep.mp4"])
         self.assertEqual(len(marked), 1)
 
-    def test_already_absent_objects_reconcile_without_delete_call(self) -> None:
+    def test_absent_objects_without_evidence_remain_pending(self) -> None:
         adapter = FakeAdapter({"profile-avatars": []})
         item = PendingReconciliationItem(REC_1, USER_A, "profile-avatars", "2026-12-24T01:00:00+00:00")
         report = reconcile_pending_items([item], adapter, dry_run=False, now=NOW)
-        self.assertEqual(report.reconciled, 1)
+        self.assertEqual((report.reconciled, report.still_pending), (0, 1))
+        self.assertEqual(report.outcomes[0]["reason"], "provider_evidence_required")
         self.assertEqual(adapter.deleted_calls, [])
 
     def test_delete_failure_and_remaining_object_keep_item_pending(self) -> None:
@@ -106,6 +111,46 @@ class ReconcileAccountDeletionsTest(unittest.TestCase):
         self.assertEqual(report_leak.skipped_invalid, 1)
         self.assertEqual(report_leak.errors, [f"{REC_1}: cross_owner_path_detected"])
         self.assertEqual(leaky.deleted_calls, [])
+
+    def test_staging_retry_checks_queue_and_owner_before_visible_cleanup(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+        from app.services.config import SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT
+        with (patch.dict(os.environ, {"PESO_DEPLOYMENT_ENVIRONMENT": "student"}),
+              patch("app.services.config.get_settings") as config,
+              patch("app.services.supabase_client.get_supabase_admin_client") as admin,
+              patch("app.services.storage_service.StorageService") as storage):
+            cfg = config.return_value
+            cfg.runtime_profile, cfg.video_bucket, cfg.upload_storage_provider = "web-mvp", "videos", "supabase"
+            cfg.supabase_url = SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["production"]
+            self.assertEqual(main(["--staging-id", REC_1, "--confirm-delete-visible"]), 2)
+            admin.assert_not_called()
+            cfg.supabase_url = SUPABASE_URL_BY_DEPLOYMENT_ENVIRONMENT["student"]
+            self.assertEqual(main(["--staging-id", REC_1]), 2)
+            admin.assert_not_called()
+            owner = {"user_id": USER_B, "deleting_at": None}
+            row = {"reconciliation_id": REC_1, "user_id": USER_A, "bucket": "videos",
+                   "status": "pending_orphan_reconciliation", "private_media_owners": owner}
+            query = admin.return_value.table.return_value.select.return_value
+            query.eq.return_value = query
+            query.single.return_value.execute.return_value.data = row
+            with self.assertRaises(ValueError):
+                staging_retry(REC_1, dry_run=False)
+            owner["user_id"] = USER_A
+            self.assertEqual(staging_retry(REC_1, dry_run=False).skipped_invalid, 1)
+            row["status"] = "reconciled"
+            with self.assertRaises(ValueError):
+                staging_retry(REC_1, dry_run=False)
+            storage.assert_not_called()
+            row["status"] = "pending_orphan_reconciliation"
+            owner["deleting_at"] = "2020-01-01T00:00:00Z"
+            visible = [f"{USER_A}/clip.mp4"]
+            storage.return_value.list_storage_prefix.side_effect = [visible, visible, []]
+            self.assertEqual(main(["--staging-id", REC_1, "--dry-run"]), 0)
+            storage.return_value.delete_storage_prefix.assert_not_called()
+            report = staging_retry(REC_1, dry_run=False)
+            storage.return_value.delete_storage_prefix.assert_called_once_with(f"{USER_A}/")
+            self.assertEqual((report.reconciled, report.still_pending), (0, 1))
+            self.assertNotIn("provider_receipt_ref", report.outcomes[0])
 
     def test_cli_refuses_live_mode_and_supports_fixture_dry_run(self) -> None:
         self.assertEqual(main([]), 2)

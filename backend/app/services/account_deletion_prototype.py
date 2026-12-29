@@ -118,12 +118,14 @@ def _safe(call, *args, **kwargs):
 
 def _binding(value, verifier):
   return (type(value) is Binding and _id(value.owner_id) and _id(value.request_id)
-          and value.verifier == verifier and _utc(value.issued_at) is not None)
+          and type(value.verifier) is str and value.verifier == verifier
+          and _utc(value.issued_at) is not None)
 
 
 def _receipt(value, binding, now):
   accepted_at = _utc(value.accepted_at) if type(value) is Receipt else None
   return (accepted_at is not None and now is not None and _id(value.receipt_id)
+          and _id(value.owner_id) and _id(value.request_id) and type(value.verifier) is str
           and value.owner_id == binding.owner_id and value.request_id == binding.request_id
           and value.verifier == binding.verifier and accepted_at <= now
           and _age(accepted_at, binding.issued_at, _CONFIRM_WINDOW))
@@ -150,7 +152,7 @@ class DeletionService:
     if _safe(self._repo.save_preparation, binding) is _FAILED:
       raise Unavailable('Preparation unavailable.')
     saved = _safe(self._repo.find_preparation, binding.verifier)
-    if type(saved) is not Binding or saved != binding:
+    if not _binding(saved, binding.verifier) or saved != binding:
       raise Unavailable('Preparation unavailable.')
     return Prepared(binding.request_id, code)
 

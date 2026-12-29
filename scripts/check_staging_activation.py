@@ -25,7 +25,8 @@ COMMANDS = {
             "--host 0.0.0.0 --port 10000 --no-proxy-headers"),
     "worker": "python -m app.jobs.analysis_worker",
 }
-PROOFS = ("append_only_isolation_verified", "all_credential_sources_staging_only",
+DEPLOY_TRIGGER_PROOFS = ("blueprint_sync_fenced", "deploy_hooks_fenced")
+PROOFS = DEPLOY_TRIGGER_PROOFS + ("append_only_isolation_verified", "all_credential_sources_staging_only",
           "protected_all_web_aliases", "anonymous_web_denied_owner_verified",
           "api_policy_all_ingress_reviewed", "automatic_web_publication_off",
           "rollback_selectable_and_compatible", "rollback_operator_and_stop_timer_ready",
@@ -248,6 +249,9 @@ def check(plan, receipt, *, now, held=None, running=None):
     extra_proofs = ("owner_mfa_verified", "accepted_work_preserved",
         "worker_continuously_suspended", "no_retained_image_started", "geo_current") if rehearsal else ()
     fields(proofs, " ".join(PROOFS + extra_proofs))
+    for name in DEPLOY_TRIGGER_PROOFS:
+        require(type(proofs[name]) is bool, "Staging deployment trigger status unknown.")
+        require(proofs[name], "Staging deployment trigger not fenced.")
     require(all(proofs[k] is True for k in proofs), "Missing independent scope, protection, rollback or budget evidence.")
     runtime = receipt["runtime"]
     if phase == "running":

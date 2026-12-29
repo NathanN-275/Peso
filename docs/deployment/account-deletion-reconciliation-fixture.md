@@ -2,7 +2,7 @@
 
 **Inactive local fixture.** Nothing schedules or registers this worker; there is no
 default provider, network client, Storage/Auth SDK, cleanup CLI, or update to the
-52 shipped migrations. No account is removed. A Phase 2 status read still sees
+migration catalog. No account is removed. A Phase 2 status read still sees
 only an accepted request/pending cleanup. An empty manifest is not proof of a
 complete inventory. Do not expose these fixture roles or attestations to a real
 worker, provider, mobile/web client or database.

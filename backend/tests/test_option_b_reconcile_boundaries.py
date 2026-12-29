@@ -12,7 +12,7 @@ class ReconcileIsolation(unittest.TestCase):
   def test_candidate_outside_unchanged_active_catalog(self):
     self.assertTrue(SQL.is_file())
     shipped = list((ROOT / 'supabase/migrations').glob('*.sql'))
-    self.assertEqual(len(shipped), 52)
+    self.assertEqual(len(shipped), 56)
     self.assertFalse(any(p.read_bytes() == SQL.read_bytes() for p in shipped))
 
   def test_no_dynamic_real_providers_or_network_modules_in_fixture(self):

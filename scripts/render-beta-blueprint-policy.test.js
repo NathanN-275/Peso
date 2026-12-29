@@ -62,6 +62,9 @@ test('production API and worker have independent plans, staging stays paired', (
   assert.equal(staging[1].name, 'peso-public-beta-staging-worker');
 
   const preferences = require('../config/public-beta-owner-preferences.json');
+  const example = fs.readFileSync(path.join(root, 'backend/.env.example'), 'utf8');
+  assert.equal(example.match(/^INTAKE_STOP_PROJECTED_MONTHLY_USD=(.*)$/m)?.[1],
+    String(preferences.stop_new_uploads_at_projected_monthly_usd));
   const stagingBinding = require('../config/staging-web-release-binding.json');
   for (const [services, environment, project, cors] of [
     [[api, workerOnly[0]], 'production', preferences.supabase_project_ref, { sync: false }],
@@ -211,6 +214,6 @@ test('staging zero-pending preview never runs on PRs or reads the secret in setu
   assert.equal(check.env.STAGING_LEDGER_READBACK_DB_URL, '${{ secrets.STAGING_LEDGER_READBACK_DB_URL }}');
   assert.deepEqual(raw.match(/\$\{\{\s*secrets\.[^}]+\}\}/g), ['${{ secrets.STAGING_LEDGER_READBACK_DB_URL }}']);
   assert.match(check.run, /python3 -B scripts\/staging_migration_preview\.py/);
-  assert.match(check.run, /--source f583a61114f7cd9285ae5cd830a3e9a6b6434955/);
+  assert.match(check.run, /--source 33850ca00914e981f45ab619654a9e457606a583/);
   assert.doesNotMatch(raw, /upload-artifact|supabase db push|\|\s*tee|RENDER_API_KEY|set -x/);
 });

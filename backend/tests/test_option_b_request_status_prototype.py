@@ -158,15 +158,49 @@ class TestDeletionPrototype(unittest.TestCase):
 
   def test_cross_owner_or_malformed_receipt_never_verifies_acceptance(self):
     from dataclasses import replace
+    from unittest.mock import ANY
     p = self.service.prepare(self.owner())
     self.assertEqual(self.service.accept(self.owner(),p.request_id,p.recovery_code,"DELETE"),Status.ACCEPTED_PENDING)
     verifier, receipt = next(iter(self.repo.receipts.items()))
-    for field, value in (("owner_id", self.b),("request_id",uuid4()),("verifier","0"*64),
+    for field, value in (("owner_id", self.b),("owner_id",str(self.a)),("owner_id",ANY),
+                         ("request_id",uuid4()),("request_id",UUID(int=0)),("request_id",ANY),
+                         ("verifier","0"*64),("verifier",123),("verifier",ANY),
                          ("receipt_id",None),("accepted_at",None),("accepted_at",self.t+timedelta(seconds=1)),
                          ("accepted_at",self.t-timedelta(seconds=1))):
       self.repo.receipts[verifier] = replace(receipt, **{field:value})
-      with self.subTest(field=field):
+      with self.subTest(field=field,kind=type(value).__name__):
         self.assertEqual(self.service.status(p.recovery_code),Status.STATUS_UNAVAILABLE)
+        self.assertEqual(self.service.accept(self.owner(),p.request_id,p.recovery_code,"DELETE"),Status.NOT_CONFIRMED)
+    self.assertEqual(len(self.repo.commands),1)
+
+  def test_unknown_canonical_code_and_malformed_binding_cannot_borrow_status(self):
+    from dataclasses import replace
+    from secrets import token_urlsafe
+    from unittest.mock import ANY, patch
+    p = self.service.prepare(self.owner())
+    self.assertEqual(self.service.accept(self.owner(),p.request_id,p.recovery_code,"DELETE"),Status.ACCEPTED_PENDING)
+    unknown = token_urlsafe(32)
+    while unknown == p.recovery_code:
+      unknown = token_urlsafe(32)
+    self.assertEqual(self.service.status(unknown),Status.STATUS_UNAVAILABLE)
+    with self.assertRaises(Rejected):
+      self.service.accept(self.owner(),p.request_id,unknown,"DELETE")
+    verifier,binding = next(iter(self.repo.preparations.items()))
+    receipt = self.repo.receipts[verifier]
+    # ANY is synthetic malformed adapter data, never a valid opaque string verifier.
+    # Even if the same receipt is returned for another code, it must not prove a match.
+    for bad_verifier in (None, 123, "0"*64, ANY):
+      with self.subTest(kind=type(bad_verifier).__name__), \
+           patch.object(self.repo,"find_preparation",return_value=replace(binding,verifier=bad_verifier)), \
+           patch.object(self.repo,"find_receipt",return_value=receipt):
+        self.assertEqual(self.service.status(unknown),Status.STATUS_UNAVAILABLE)
+        with self.assertRaises(Rejected):
+          self.service.accept(self.owner(),p.request_id,unknown,"DELETE")
+    # A genuine code still recovers exactly the same pending receipt with no write.
+    self.assertEqual(self.service.status(p.recovery_code),Status.ACCEPTED_PENDING)
+    self.assertEqual(self.service.status(p.recovery_code),Status.ACCEPTED_PENDING)
+    self.assertEqual(len(self.repo.commands),1)
+    self.assertEqual(self.repo.receipts[verifier],receipt)
 
   def test_status_or_exception_does_not_echo_owner_or_recovery_information(self):
     import contextlib
@@ -232,8 +266,11 @@ class TestDeletionPrototype(unittest.TestCase):
 
   def test_binding_must_read_back_before_returning_customer_recovery_code(self):
     from dataclasses import replace
-    from unittest.mock import patch
-    for mutate in (lambda x:None,lambda x:replace(x,owner_id=self.b),lambda x:replace(x,request_id=uuid4())):
+    from unittest.mock import ANY, patch
+    for mutate in (lambda x:None,lambda x:replace(x,owner_id=self.b),lambda x:replace(x,request_id=uuid4()),
+                   lambda x:replace(x,owner_id=str(self.a)),lambda x:replace(x,owner_id=ANY),
+                   lambda x:replace(x,request_id=ANY),lambda x:replace(x,verifier=ANY),
+                   lambda x:replace(x,issued_at=ANY)):
       with self.subTest(),patch.object(self.repo,"find_preparation",
               side_effect=lambda v:mutate(self.repo.preparations[v])):
         with self.assertRaises(Unavailable): self.service.prepare(self.owner())

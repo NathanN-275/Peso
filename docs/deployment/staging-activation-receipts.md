@@ -166,6 +166,17 @@ summary and uses the system UTC clock. It never fetches a resource.
   need not be empty. This compute-only contract does **not** cover a window
   that admits a test clip; never report fake zeroes for real fixture work.
   The proof fields must be literal booleans backed by the checks above.
+  Each held, running and restored record in **both** scopes needs two distinct
+  operator observations: `blueprint_sync_fenced` (independent Blueprint sync
+  cannot deploy either scoped service) and `deploy_hooks_fenced` (no build
+  hook can trigger a deploy of either service outside this window’s controls).
+  These are conclusions backed by independent evidence, not Render API field
+  names. Record timestamp, source and scope privately; never record hook URLs
+  or tokens. Per-service auto-deploy off, web publishing off, and an empty
+  pre-deploy command do not establish either fact. If either is false or
+  unknown, hold. Historical receipts missing these proofs remain historical;
+  do not backfill them from today's observations or use them as predecessors
+  for a new window.
   Use the **old retained** deploy IDs in the held state. Do not invent future
   deploy IDs. Window forecasts use integer USD cents; all-in uses the *full
   approved ceiling*, even if the incremental upper bound is lower. At $50

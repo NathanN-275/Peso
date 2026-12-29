@@ -29,6 +29,19 @@ class ProviderSessionAuditTest(unittest.TestCase):
   def test_reviewed_disabled_migration_passes_without_modification(self):
     self.assertEqual(self.errors(), [])
 
+  def test_phase_three_requires_each_reviewed_file_unchanged(self):
+    for name in AUDIT.PHASE_THREE:
+      with self.subTest(name=name):
+        path = self.migrations / name
+        original = path.read_bytes()
+        path.write_bytes(original + b' -- changed')
+        self.assertIn(f"{name} differs from its reviewed source.", self.errors())
+        path.write_bytes(original)
+
+  def test_later_account_grants_are_rejected(self):
+    self.append('grant execute on function public."accept_account_deletion"(uuid,uuid,text) to anon;')
+    self.assertIn("public.accept_account_deletion referenced outside its reviewed migration chain.", self.errors())
+
   def test_each_function_requires_unchanged_source(self):
     p = self.migrations / AUDIT.PROVIDER_MIGRATION
     original = p.read_text()

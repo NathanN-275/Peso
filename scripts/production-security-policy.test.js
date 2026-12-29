@@ -90,6 +90,7 @@ test('required database security waits for every private media SQL suite', () =>
     ['source_write_attempts', 'peso_revocation_test', 'VIDEO_REVOCATION_TEST_DATABASE_URL'],
     ['generated_media_writes', 'peso_revocation_test', 'VIDEO_REVOCATION_TEST_DATABASE_URL'],
     ['analyzed_export_writes', 'peso_revocation_test', 'VIDEO_REVOCATION_TEST_DATABASE_URL'],
+    ['account_deletion_phase_one', 'peso_revocation_test', 'VIDEO_REVOCATION_TEST_DATABASE_URL'],
     ['avatar_writes', 'peso_revocation_test', 'VIDEO_REVOCATION_TEST_DATABASE_URL'],
     ['browser_media_cookie_inventory', 'peso_revocation_test', 'VIDEO_REVOCATION_TEST_DATABASE_URL'],
     ['archive_writes', 'peso_revocation_test', 'VIDEO_REVOCATION_TEST_DATABASE_URL'],

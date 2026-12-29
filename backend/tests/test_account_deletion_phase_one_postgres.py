@@ -1,4 +1,4 @@
-"""Local acceptance of the inactive Option B candidate. No Auth/Storage/provider calls.
+"""Disposable acceptance of the Option B migrations. No Auth/Storage/provider calls.
 Native tests require PESO_OPTION_B_PHASE1_NATIVE=1 and VIDEO_REVOCATION_TEST_DATABASE_URL
 for a brand-new, dedicated PG17 on 127.0.0.1:PORT/peso_revocation_test. Supply no
 libpq PG* environment overrides. There is no default database, DSN, or port.
@@ -16,7 +16,7 @@ from uuid import uuid4
 import test_avatar_writes_postgres as avatar
 import test_video_revocation_postgres as database
 
-CANDIDATE = Path(__file__).resolve().parents[2] / 'supabase/candidates/20261223000100_account_deletion_phase_one.sql'
+CANDIDATE = Path(__file__).resolve().parents[2] / 'supabase/migrations/20261223000100_account_deletion_phase_one.sql'
 ACCEPT = 'select * from public.accept_account_deletion(%s,%s,%s)'
 OBSERVE = 'select public.record_account_deletion_observation(%s,%s,%s,%s,%s)'
 TABLES = ('account_deletion_receipts', 'account_deletion_manifest', 'account_deletion_observations')
@@ -226,7 +226,90 @@ class AccountDeletionPhaseOnePostgresTest(ReceiptContract,unittest.TestCase):
     require_disposable_native(database.DATABASE_URL,os.environ)
     avatar.AvatarWritesPostgresTest.setUpClass.__func__(cls)
     cls.db_error=cls.psycopg.Error
-    with cls.connect(autocommit=True) as c: c.execute(CANDIDATE.read_text())
+    with cls.connect(autocommit=True) as c:
+      c.execute(CANDIDATE.read_text())
+      cls.preexisting = uuid4()
+      c.execute('select * from public.begin_private_media_owner_deletion(%s)', (cls.preexisting,))
+      c.execute(CANDIDATE.with_name('20261224000100_account_deletion_option_b_settlement.sql').read_text())
+
+      c.execute(CANDIDATE.with_name('20261228000100_private_media_auth_v2_200_0.sql').read_text())
+      # Model client read grants absent from the minimal revocation fixture.
+      c.execute("""
+        alter table public.videos enable row level security;
+        alter table public.analysis_results enable row level security;
+        grant select on public.videos, public.analysis_results to authenticated;
+        create policy fixture_video_owner on public.videos for select to authenticated using (user_id=auth.uid());
+        create policy fixture_analysis_owner on public.analysis_results for select to authenticated
+          using (exists (select 1 from public.videos v where v.id=video_id and v.user_id=auth.uid()));
+      """)
+      c.execute(CANDIDATE.with_name('20261228000200_account_access_lock.sql').read_text())
+
+  def test_existing_client_identity_loses_direct_access_only_for_fenced_owner(self):
+    for owner in (self.a, self.b):
+      self.rows('insert into auth.users(id) values (%s)', (owner,))
+      self.rows('insert into public.profiles(id) values (%s)', (owner,))
+      self.rows("insert into storage.objects(bucket_id,name) values ('videos',%s)", (f'{owner}/clip.mp4',))
+      video = database.VideoRevocationPostgresTest.video(self, owner)
+      self.rows('insert into public.analysis_results(video_id) values (%s)', (video,))
+
+    def visible(owner):
+      with self.connect() as c:
+        c.execute("set local role authenticated")
+        c.execute("select set_config('request.jwt.claim.sub',%s,true)", (str(owner),))
+        return [c.execute(f'select count(*) as n from {table}').fetchone()['n']
+                for table in ('public.profiles', 'public.videos', 'public.analysis_results', 'storage.objects')]
+
+    self.assertEqual(visible(self.a), [1, 1, 1, 1])
+    self.accept()
+    self.assertEqual(visible(self.a), [0, 0, 0, 0])
+    self.assertEqual(visible(self.b), [1, 1, 1, 1])
+    self.assertEqual(len(self.rows('select id from storage.objects where name=%s', (f'{self.a}/clip.mp4',), 'service_role')), 1)
+
+  def test_fence_queues_each_bucket_before_storage_and_replays_without_duplicates(self):
+    fence = 'select * from public.begin_private_media_owner_deletion(%s)'
+    queue = """select reconciliation_id, bucket, status from public.account_deletion_reconciliation_queue
+      where user_id=%s order by bucket"""
+    self.assertEqual(len(self.rows(queue, (self.preexisting,), 'service_role')), 3)
+    self.rows(fence, (self.a,), 'service_role')
+    pending = self.rows(queue, (self.a,), 'service_role')
+    self.assertEqual([row['bucket'] for row in pending], ['profile-avatars', 'saved-lift-exports', 'videos'])
+    self.assertTrue(all(row['status'] == 'pending_orphan_reconciliation' for row in pending))
+    self.assertEqual(self.rows(queue, (self.b,), 'service_role'), [])
+    self.rows(fence, (self.a,), 'service_role')
+    self.accept()
+    self.assertEqual(self.rows(queue, (self.a,), 'service_role'), pending)
+    retry = self.rows("select public.enqueue_account_deletion_reconciliation(%s, 'videos') as id",
+                      (self.a,), 'service_role')
+    self.assertEqual(retry[0]['id'], pending[-1]['reconciliation_id'])
+    for role in ('anon', 'authenticated'):
+      with self.assertRaises(self.db_error):
+        self.rows(queue, (self.a,), role)
+
+  def test_receipt_fence_queues_atomically(self):
+    query = 'select bucket from public.account_deletion_reconciliation_queue where user_id=%s'
+    with self.connect() as c:
+      c.execute('set local role service_role')
+      c.execute(ACCEPT, (self.a, self.request, self.proof))
+      self.assertEqual(len(c.execute(query, (self.a,)).fetchall()), 3)
+      c.rollback()
+    self.assertEqual(self.rows(query, (self.a,)), [])
+    self.assertIsNone(self.state(self.a)['deleting_at'])
+
+  def test_settlement_requires_complete_immutable_evidence(self):
+    self.seed_history(self.a, self.attempt)
+    self.accept()
+    for ledger in ('write_attempts', 'generated_writes', 'avatar_writes'):
+      with self.subTest(ledger=ledger):
+        update = f"""update public.private_media_{ledger} set settled_at=clock_timestamp(),
+          settlement_kind=%s, provider_receipt_ref='fixture' where attempt_id=%s returning settlement_kind"""
+        with self.assertRaises(self.db_error) as failure:
+          self.rows(update, (None, self.attempt), 'service_role')
+        self.assertEqual(failure.exception.sqlstate, '55000')
+        result = self.rows(update, ('deleted_verified', self.attempt), 'service_role')
+        self.assertEqual(result, [dict(settlement_kind='deleted_verified')])
+        with self.assertRaises(self.db_error) as failure:
+          self.rows(update, ('manual_disposition', self.attempt), 'service_role')
+        self.assertEqual(failure.exception.sqlstate, '55000')
 
   def rows(self,query,args=(),role=None):
     with self.connect() as c:

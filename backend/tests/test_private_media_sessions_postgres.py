@@ -30,6 +30,7 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
     with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
       connection.execute((root / "backend/tests/fixtures/private_media_sessions_database.sql").read_text())
       connection.execute(migrations[0].read_text())
+      connection.execute((root / "supabase/migrations/20261228000100_private_media_auth_v2_200_0.sql").read_text())
       disabled = connection.execute("select enabled from public.private_media_provider_policy").fetchone()[0]
       if disabled is not False:
         raise RuntimeError("Migration must install a disabled provider policy.")
@@ -45,8 +46,8 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
         inactivity_timeout_seconds, single_per_user, allow_low_aal_seconds,
         refresh_rotation_enabled, refresh_reuse_interval_seconds, refresh_allow_reuse,
         refresh_token_algorithm_version, refresh_token_upgrade_percentage, verified_at, verified_until
-      ) values (true, true, 'v2.197.0', '4eee58f296d9698a1c2c0ae14d7a0b379c7622d3',
-        0, 0, false, 0, true, 10, false, 2, 100, clock_timestamp() - interval '1 minute',
+      ) values (true, true, 'v2.200.0', '2732acc2ae3ded09b71f5964decc631b8a2fe6bb',
+        0, 0, false, 900, true, 10, false, 2, 100, clock_timestamp() - interval '1 minute',
         clock_timestamp() + interval '1 hour')
     """)
     self.connection.execute("insert into auth.users(id) values (%s)", (USER,))
@@ -66,6 +67,37 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
     with self.psycopg.connect(DATABASE_URL, autocommit=True) as connection:
       connection.execute(self.psycopg.sql.SQL("set role {}").format(self.psycopg.sql.Identifier(role)))
       return connection.execute("select public.private_media_session_is_live_since(%s::uuid,%s::uuid,%s::timestamptz)", (USER, SESSION, cutoff)).fetchone()[0]
+
+  def test_new_attestation_and_known_aal_required(self):
+    for aal, expected in ((None, False), ("aal1", True), ("aal2", True), ("aal3", False)):
+      with self.subTest(aal=aal):
+        self.connection.execute("update auth.sessions set aal = %s", (aal,))
+        self.assertIs(self.live(), expected)
+    self.connection.execute("update auth.sessions set aal = 'aal1'")
+    self.policy(auth_version="v2.197.0")
+    self.assertIs(self.live(), False)
+
+  def test_mfa_window_only_applies_to_users_who_can_step_up(self):
+    self.connection.execute("insert into auth.users(id) values (%s)", (OTHER_USER,))
+    self.connection.execute("insert into auth.mfa_factors values (%s, 'verified'), (%s, 'unverified')", (OTHER_USER, USER))
+    self.assertIs(self.live(), True)
+    self.connection.execute("insert into auth.mfa_factors values (%s, 'verified')", (USER,))
+    for age, aal, expected in ((890, 'aal1', True), (901, 'aal1', False), (3600, 'aal2', True)):
+      with self.subTest(age=age, aal=aal):
+        self.connection.execute("update auth.sessions set aal = %s, created_at = clock_timestamp() - make_interval(secs => %s)", (aal, age))
+        self.assertIs(self.live(), expected)
+        self.assertIs(self.live_since("2020-01-01Z"), expected)
+
+  def test_missing_factor_state_denies_older_aal1(self):
+    self.connection.execute("alter table auth.mfa_factors rename to unavailable_factors")
+    try:
+      self.assertIs(self.live(), False)
+    finally:
+      self.connection.execute("alter table auth.unavailable_factors rename to mfa_factors")
+
+  def test_disabled_low_aal_timeout_is_not_the_reviewed_policy(self):
+    self.policy(allow_low_aal_seconds=0)
+    self.assertIs(self.live(), False)
 
   def test_cutoff_helper_requires_strictly_newer_live_session(self):
     created = self.connection.execute("select created_at from auth.sessions where id = %s", (SESSION,)).fetchone()[0]
@@ -230,7 +262,7 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
       with self.subTest(role=role), self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
         self.live(role=role)
     for role in ("anon", "authenticated", "service_role", "unrelated_caller"):
-      for table in ("auth.users", "auth.sessions", "auth.refresh_tokens", "public.private_media_provider_policy"):
+      for table in ("auth.users", "auth.sessions", "auth.mfa_factors", "auth.refresh_tokens", "public.private_media_provider_policy"):
         with self.subTest(role=role, table=table), self.psycopg.connect(DATABASE_URL, autocommit=True) as connection:
           connection.execute(self.psycopg.sql.SQL("set role {}").format(self.psycopg.sql.Identifier(role)))
           with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
@@ -248,6 +280,7 @@ class PrivateMediaSessionPostgresTest(unittest.TestCase):
     self.assertEqual(len(row), 1)
     self.assertEqual((row[0][0], row[0][1], row[0][3], row[0][4]), (True, "v", "boolean", "postgres"))
     self.assertIn('search_path=""', row[0][2])
+    self.assertIn('row_security=off', row[0][2])
     public_grants = self.connection.execute("""select count(*) from pg_catalog.pg_proc p,
       lateral pg_catalog.aclexplode(p.proacl) a
       where p.oid = 'public.private_media_session_is_live(uuid,uuid)'::regprocedure and a.grantee = 0""").fetchone()[0]
