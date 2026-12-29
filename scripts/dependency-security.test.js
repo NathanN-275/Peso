@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 // Fixture keys exist only in memory, never in Git, logs, or provider state.
 const keys = generateKeyPairSync('rsa', {
-  modulusLength: 1024, publicExponent: 3,
+  modulusLength: 2048, publicExponent: 3,
   privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
   publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
 });
@@ -56,7 +56,7 @@ test('installed RSA verifier rejects noncanonical BER DigestInfo even with empty
 
 test('installed RSA verifier enforces NULL validation for exponent 65537 keys', () => {
   const other = generateKeyPairSync('rsa', {
-    modulusLength: 1024, publicExponent: 65537,
+    modulusLength: 2048, publicExponent: 65537,
     privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
     publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
   });
