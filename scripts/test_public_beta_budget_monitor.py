@@ -433,6 +433,58 @@ class MonitorTests(unittest.TestCase):
                 if label == "missing":
                     self.assertIn("PESO_NETLIFY_BILLING_JSON", payload["error"])
 
+    def test_dry_run_failure_uses_only_fixed_public_billing_labels(self):
+        # Diagnostic labels must not be copied from the input lookup mapping.
+        # Canary names stand for private configuration, not real credentials.
+        labels = {
+            "render": "PESO_RENDER_BILLING_JSON",
+            "supabase": "PESO_SUPABASE_BILLING_JSON",
+            "netlify": "PESO_NETLIFY_BILLING_JSON",
+        }
+        marker = "private-diagnostic-canary"
+        input_names = {provider: f"{marker}-{provider}" for provider in labels}
+        cases = []
+        for mask in range(1, 1 << len(labels)):
+            missing = [provider for index, provider in enumerate(labels) if mask & (1 << index)]
+            cases.append((missing, ""))
+        cases.append(([], marker))
+        for missing, overhead in cases:
+            with self.subTest(missing=missing, invalid_overhead=bool(overhead)):
+                settings = {
+                    name: "  " if provider in missing else entry()
+                    for provider, name in input_names.items()
+                }
+                settings["PESO_OVERHEAD_COSTS_JSON"] = overhead
+                output, errors = StringIO(), StringIO()
+                with (
+                    patch("run_public_beta_budget_monitor.SECRET_NAMES", input_names),
+                    patch.dict(os.environ, settings, clear=True),
+                    patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                    patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp,
+                    patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                    redirect_stdout(output), redirect_stderr(errors),
+                ):
+                    mock_dt.now.return_value = NOW
+                    mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                    self.assertEqual(main(["--dry-run"]), 1)
+                rpc.assert_not_called()
+                smtp.assert_not_called()
+                self.assertNotIn(marker, output.getvalue() + errors.getvalue())
+                expected_error = (
+                    "Missing billing env vars: " + ", ".join(labels[provider] for provider in missing) + "."
+                    if missing else "Billing entries are stale, misaligned, or invalid."
+                )
+                self.assertEqual(json.loads(output.getvalue()), {
+                    "mode": "dry-run",
+                    "month": None,
+                    "actual_total_usd": None,
+                    "projected_total_usd": None,
+                    "would_stop": True,
+                    "reached_milestones": [],
+                    "stop_reason": "paused_missing_cost_data",
+                    "error": expected_error,
+                })
+
     def test_combined_projection_stops_before_first_alert_and_never_auto_reopens(self):
         rpc = FakeRpc()
         entries = {"render": entry("5.00", "10.00"), "supabase": entry("5.00", "15.00"),
