@@ -370,16 +370,29 @@ def _check_freshness(environment: str, last_run_raw: str, *, now: datetime | Non
         print(json.dumps({"mode": "check-freshness", "environment": environment, "fresh": True, "age_seconds": int(age or 0)}))
         return 0
     service_key = os.getenv(SERVICE_KEY_BY_ENVIRONMENT[environment], "")
-    shutdown_called = False
-    if service_key.strip():
-        SupabaseBudgetRpc(service_key, environment=environment)("disable_video_upload_admission", {})
-        shutdown_called = True
+    shutdown_attempted = bool(service_key.strip())
+    # Preserve the legacy flag for acknowledged calls and absent credentials.
+    # A failed request may have committed before the response was lost; report
+    # unknown, not a definite no-call or a confirmed state change.
+    shutdown_called: bool | None = False
+    if shutdown_attempted:
+        try:
+            SupabaseBudgetRpc(service_key, environment=environment)("disable_video_upload_admission", {})
+        except Exception:
+            shutdown_called = None
+        else:
+            shutdown_called = True
+    if shutdown_called is not True:
+        print("Budget freshness check could not confirm intake shutdown. "
+              "Verify intake state and private workflow configuration.", file=sys.stderr)
     print(json.dumps({
         "mode": "check-freshness",
         "environment": environment,
         "fresh": False,
         "age_seconds": int(age) if age is not None else None,
+        "shutdown_attempted": shutdown_attempted,
         "shutdown_called": shutdown_called,
+        "shutdown_acknowledged": shutdown_called is True,
     }))
     return 1
 
