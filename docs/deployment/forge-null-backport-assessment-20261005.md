@@ -149,3 +149,21 @@ Only afterward reconsider a separately approved, evidence-bound audit-policy
 proposal. Linux CI and all deployment gates remain mandatory. This assessment
 does not authorize a policy exception, PR merge, deployment, or public launch.
 No ADR or glossary edit is warranted by an isolated reversible assessment.
+
+## 2026-12-29 reproducibility note
+
+The October assessment results and artifact checksums above are unchanged. The
+original harness is preserved at immutable Git revision
+`7a30e2f0300138a65da3568daa71e8498c8a144e:docs/deployment/evidence/forge-null-assessment.cjs`,
+with SHA-256 `4f923cedd9a04de3993847837e8845cb949666a9aee6532001e0b74b1db8d191`.
+Use the helper from that revision to reproduce the recorded October results.
+
+The current helper changes only the synthetic RSA fixture modulus to 2048 bits;
+its SHA-256 is `d80641b84cb2cc8f284366a8d7d29e9a6667dd9393e10b6c42399eeaae2ec43c`.
+Both the original helper and the revised helper gave 100 passes and two failures
+when run locally against the current lock-matched Forge 1.5.0 on Node 22.23.3;
+the revised helper repeated that result on Node 24.18.0. In each run the two
+legacy BER-empty-NULL acceptance controls fail because current Forge rejects
+noncanonical BER. These are current compatibility observations, not a rerun of
+the October candidate results. All assertions and exponent controls remain
+unchanged.
