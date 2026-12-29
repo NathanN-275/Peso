@@ -263,3 +263,54 @@ test('CLI blocks a credential substituted into the public fingerprint field', t 
   assert.equal(scan.policy.outcome, 'blocked');
   assert.ok(scan.policy.blockingCount > 0);
 });
+
+
+const rehearsalFile = 'scripts/check_staging_activation.py';
+const rehearsalSource = spawnSync('git', ['show', `HEAD:${rehearsalFile}`],
+  { cwd: path.join(__dirname, '..') });
+assert.equal(rehearsalSource.status, 0, 'Could not read committed rehearsal source.');
+const rehearsalBytes = rehearsalSource.stdout.toString();
+
+function scanRehearsalOccurrence(t, change) {
+  return scanFixture(t, files => {
+    files.clear();
+    files.set(rehearsalFile, rehearsalBytes);
+    if (change) change(files);
+  });
+}
+
+test('CLI accepts the exact reviewed rehearsal occurrence and keeps its raw finding', t => {
+  const scan = scanRehearsalOccurrence(t);
+  assert.equal(scan.result.status, 0, JSON.stringify(scan.policy.findings));
+  assert.equal(scan.coverage.scannerExitCode, 1);
+  assert.equal(scan.policy.outcome, 'accepted-with-reviewed-nonsecret-findings');
+  assert.equal(scan.policy.rawFindingCount, 1);
+  assert.equal(scan.policy.classifiedCount, 1);
+  assert.equal(scan.policy.blockingCount, 0);
+  assert.ok(scan.coverage.scannedBytes > 0);
+  assert.deepEqual(scan.policy.findings.map(f => [f.rule, f.file, f.classification]),
+    [['generic-api-key', rehearsalFile, 'reviewed-public-resource-id']]);
+});
+
+test('CLI blocks copied rehearsal occurrence while retaining the exact reviewed original', t => {
+  const copied = 'other/rehearsal.py';
+  const scan = scanRehearsalOccurrence(t, files => files.set(copied, rehearsalBytes));
+  assert.equal(scan.result.status, 1);
+  assert.equal(scan.coverage.scannerExitCode, 1);
+  assert.equal(scan.policy.outcome, 'blocked');
+  assert.equal(scan.policy.rawFindingCount, 2);
+  assert.equal(scan.policy.classifiedCount, 1);
+  assert.equal(scan.policy.blockingCount, 1);
+  assert.ok(scan.policy.findings.some(f => f.file === copied && f.classification === 'blocking'));
+});
+
+test('CLI blocks a changed rehearsal occurrence file even when the public-ID line is unchanged', t => {
+  const scan = scanRehearsalOccurrence(t, files => files.set(rehearsalFile, rehearsalBytes + '\n'));
+  assert.equal(scan.result.status, 1);
+  assert.equal(scan.coverage.scannerExitCode, 1);
+  assert.equal(scan.policy.outcome, 'blocked');
+  assert.equal(scan.policy.rawFindingCount, 1);
+  assert.equal(scan.policy.classifiedCount, 0);
+  assert.equal(scan.policy.blockingCount, 1);
+  assert.ok(scan.policy.findings.some(f => f.file === rehearsalFile && f.classification === 'blocking'));
+});

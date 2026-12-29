@@ -14,10 +14,10 @@ const REVIEWED_OCCURRENCES = [
   // Public Render service ID for Option A isolated staging rehearsal API (2026-12-26).
   {
     "file": "scripts/check_staging_activation.py",
-    "line": 85,
+    "line": 86,
     "startColumn": 2,
     "endColumn": 63,
-    "fileSha256": "38e8078bae5e00cb4e6eb97a108f34791cba0ba7bc21153a878a4d1fc5ae5a24",
+    "fileSha256": "393280a6d86dd099902e70e919e88ca4a6a9fe83260a118ddfd17f3e7676c5fb",
     "lineSha256": "892739173a9f2c19bfced4929f090e3bd496479d5ee47b2bf93a446b0e810945",
     "redactedMatch": "REVIEWED_REHEARSAL_API_SERVICE_ID = \"REDACTED\"",
     "classification": "reviewed-public-resource-id"
