@@ -43,6 +43,7 @@ import {
   getSavedVideos,
   triggerVideoAnalysis,
 } from '../../lib/backendApi';
+import { ACCOUNT_DELETION_UNCONFIRMED, accountDeletionNoticeText, getAccountDeletionNotice } from '../../lib/accountDeletionStatus';
 import { canRetryAnalysis, failureCopy } from '../../lib/analysisRecoveryPolicy';
 import { getFreshBackendAccessToken } from '../../lib/backendAuth';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '../../lib/sidebarPreferencePolicy';
@@ -424,7 +425,7 @@ function LoginScreen() {
     <AuthLayout eyebrow="Welcome back" title="Sign in to Peso" description="Use the same account as the mobile app.">
       {state?.deletionPending === true && (
         <Text role="status" aria-live="polite" selectable style={styles.formSuccess}>
-          Your account is locked. Cleanup is still pending. For help, email support@usepeso.com.
+          {accountDeletionNoticeText(state?.deletionNotice)}
         </Text>
       )}
       {resetEmail !== null && (
@@ -1764,7 +1765,6 @@ function SettingsScreen() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
   const deleteConfirmed = deleteConfirmationText.trim() === 'DELETE';
   const handleSignOut = async () => {
     if (signingOut || deletingAccount) return;
@@ -1780,21 +1780,20 @@ function SettingsScreen() {
   const handleDeleteAccount = async () => {
     if (deletingAccount || !deleteConfirmed || !session?.access_token) return;
     setDeletingAccount(true);
-    setDeleteError(null);
     try {
       const result = await deleteAccount(session.access_token);
-      const pending = result.status === 'pending_orphan_reconciliation' || !result.deleted;
-      lockDeletedAccount();
+      const notice = getAccountDeletionNotice(result);
+      if (!notice) throw new Error(ACCOUNT_DELETION_UNCONFIRMED);
+      lockDeletedAccount(notice);
       try {
         await signOut();
       } catch {
         // The lock screen keeps sign-out available after a transport failure.
         return;
       }
-      navigate('/login', { replace: true, state: { deletionPending: pending } });
+      navigate('/login', { replace: true, state: { deletionPending: true, deletionNotice: notice } });
     } catch {
-      recheckAccountAccess();
-      setDeleteError('Unable to finish deleting your account right now. Please try again or email support@usepeso.com.');
+      recheckAccountAccess('deletion_unconfirmed');
     } finally { setDeletingAccount(false); }
   };
   return (
@@ -1803,7 +1802,6 @@ function SettingsScreen() {
         <Text accessibilityRole="header" selectable style={styles.pageHeading}>Settings</Text>
         <Text selectable style={styles.pageSubheading}>Legal links, support, and session controls for your Peso beta account.</Text>
         {logoutError && <Text accessibilityRole="alert" style={styles.formError}>{logoutError}</Text>}
-        {deleteError && <Text accessibilityRole="alert" style={styles.formError}>{deleteError}</Text>}
         <View style={styles.settingsCard}>
           <WebPressable accessibilityRole="link" href="/privacy" style={styles.settingsLink}><Text style={styles.settingTitle}>Privacy Policy</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
           <WebPressable accessibilityRole="link" href="/terms" style={styles.settingsLink}><Text style={styles.settingTitle}>Terms of Use</Text><Text style={styles.liftArrow}>›</Text></WebPressable>
@@ -1815,16 +1813,16 @@ function SettingsScreen() {
             <Text style={styles.liftArrow}>›</Text>
           </WebPressable>
           <Pressable accessibilityRole="button" disabled={signingOut || deletingAccount} accessibilityState={{ disabled: signingOut || deletingAccount, busy: signingOut }} onPress={() => void handleSignOut()} style={styles.settingsLink}><Text style={[styles.settingTitle, { color: colors.red }]}>{signingOut ? 'Signing out…' : 'Sign out'}</Text><Text style={styles.liftArrow}>›</Text></Pressable>
-          <Pressable accessibilityRole="button" disabled={deletingAccount || signingOut} accessibilityState={{ disabled: deletingAccount || signingOut, expanded: showDeleteConfirm }} onPress={() => { if (!deletingAccount) { setShowDeleteConfirm((open) => !open); setDeleteError(null); } }} style={styles.settingsLink}>
+          <Pressable accessibilityRole="button" disabled={deletingAccount || signingOut} accessibilityState={{ disabled: deletingAccount || signingOut, expanded: showDeleteConfirm }} onPress={() => { if (!deletingAccount) { setShowDeleteConfirm((open) => !open); } }} style={styles.settingsLink}>
             <View style={styles.settingCopy}>
               <Text style={[styles.settingTitle, { color: colors.red }]}>Delete account</Text>
-              <Text style={styles.settingDescription}>Permanently locks access and removes your Peso data.</Text>
+              <Text style={styles.settingDescription}>Permanently locks account access and requests data removal.</Text>
             </View>
             <Text style={styles.liftArrow}>{showDeleteConfirm ? '▾' : '›'}</Text>
           </Pressable>
           {showDeleteConfirm && (
             <View style={{ gap: 10, paddingTop: 6 }}>
-              <Text selectable style={styles.settingDescription}>Type DELETE to permanently delete your account. If any file cleanup is delayed, access stays locked and you can retry or contact support.</Text>
+              <Text selectable style={styles.settingDescription}>Type DELETE to request permanent account deletion. Access stays locked once accepted. File or sign-in removal may remain pending; contact support for help.</Text>
               <TextInput
                 accessibilityLabel="Type DELETE to confirm account deletion"
                 autoCapitalize="characters"
@@ -1838,7 +1836,7 @@ function SettingsScreen() {
               />
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <ActionButton label={deletingAccount ? 'Deleting…' : 'Confirm delete'} disabled={!deleteConfirmed || deletingAccount || !session?.access_token} onPress={() => void handleDeleteAccount()} />
-                <ActionButton label="Cancel" variant="secondary" disabled={deletingAccount} onPress={() => { setShowDeleteConfirm(false); setDeleteConfirmationText(''); setDeleteError(null); }} />
+                <ActionButton label="Cancel" variant="secondary" disabled={deletingAccount} onPress={() => { setShowDeleteConfirm(false); setDeleteConfirmationText(''); }} />
               </View>
             </View>
           )}

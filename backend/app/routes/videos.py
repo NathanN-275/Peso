@@ -326,12 +326,17 @@ class QualityPreflightResponse(BaseModel):
 
 
 class AccountDeleteResponse(BaseModel):
-  deleted: bool
-  status: Literal["completed", "pending_orphan_reconciliation"] = "completed"
-  fenced_at: str | None = None
+  # Existing clients use deleted/status as final completion signals. The active
+  # route has no provider-settlement evidence and must never set those signals.
+  deleted: Literal[False] = False
+  status: Literal["pending_orphan_reconciliation"] = "pending_orphan_reconciliation"
+  fenced_at: str
   replayed: bool = False
-  pending_buckets: list[str] = Field(default_factory=list)
+  pending_buckets: list[str]
+  access_locked: Literal[True] = True
+  profile_deleted: bool = False
   auth_deleted: bool = False
+  cleanup_verified: Literal[False] = False
 
 
 def _authorize_cleanup(cleanup_token: str | None) -> None:
@@ -903,13 +908,12 @@ def _begin_owner_deletion_fence(client, user_id: str) -> tuple[str, bool]:
 
 def _is_auth_user_not_found(error: Exception) -> bool:
   status_code = getattr(error, "status", None) or getattr(error, "status_code", None)
-  if status_code == 404:
-    return True
   code = str(getattr(error, "code", "") or "").lower()
-  if code in {"user_not_found", "not_found"}:
+  # A generic endpoint/gateway 404 is not evidence the identity is absent.
+  if code == "user_not_found":
     return True
-  message = str(error).lower()
-  return "user not found" in message or "not found" in message
+  message = str(getattr(error, "message", None) or error).strip().lower()
+  return status_code == 404 and message == "user not found"
 
 
 def _delete_account_video_storage(user_id: str, repository: VideoRepository, storage: StorageService) -> None:
@@ -935,7 +939,7 @@ def account_access(user_id: str = Depends(get_current_user_id)):
 @router.delete(
   "/account",
   response_model=AccountDeleteResponse,
-  responses={202: {"model": AccountDeleteResponse}},
+  status_code=status.HTTP_202_ACCEPTED,
 )
 def delete_account(
   user_id: str = Depends(get_deletion_user_id),
@@ -947,39 +951,37 @@ def delete_account(
   # mutation so no new media grants or URLs can ever be issued during cleanup.
   fenced_at, replayed = _begin_owner_deletion_fence(client, user_id)
 
-  pending_buckets: list[str] = []
   video_bucket = get_settings().video_bucket
+  # All fenced-owner queue entries remain unverified even after visible deletes.
+  pending_buckets = [video_bucket, "profile-avatars", ARCHIVE_BUCKET]
+  failed_buckets: list[str] = []
   try:
     video_storage = StorageService()
     _delete_account_video_storage(user_id, repository, video_storage)
   except Exception:
     logger.warning("Account storage cleanup pending event=account_deletion_storage_pending user_id=%s bucket=%s", user_id, video_bucket)
-    pending_buckets.append(video_bucket)
+    failed_buckets.append(video_bucket)
 
   for bucket_name in ("profile-avatars", ARCHIVE_BUCKET):
     try:
       StorageService(bucket=bucket_name).delete_storage_prefix(f"{user_id}/")
     except Exception:
       logger.warning("Account storage cleanup pending event=account_deletion_storage_pending user_id=%s bucket=%s", user_id, bucket_name)
-      pending_buckets.append(bucket_name)
+      failed_buckets.append(bucket_name)
 
-  if pending_buckets:
+  if failed_buckets:
     logger.warning(
-      "Account deletion fenced with pending storage reconciliation event=account_deletion_pending_orphan_reconciliation user_id=%s fenced_at=%s replayed=%s pending_buckets=%s",
+      "Account deletion fenced with pending storage reconciliation event=account_deletion_pending_orphan_reconciliation user_id=%s fenced_at=%s replayed=%s failed_buckets=%s",
       user_id,
       fenced_at,
       replayed,
-      ",".join(pending_buckets),
+      ",".join(failed_buckets),
     )
-    payload = AccountDeleteResponse(
-      deleted=False,
-      status="pending_orphan_reconciliation",
+    return AccountDeleteResponse(
       fenced_at=fenced_at,
       replayed=replayed,
       pending_buckets=pending_buckets,
-      auth_deleted=False,
     )
-    return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=payload.model_dump())
 
   try:
     client.table("profiles").delete().eq("id", user_id).execute()
@@ -1001,12 +1003,13 @@ def delete_account(
       ) from error
     logger.info("Auth user already absent during deletion retry event=account_deletion_auth_already_absent user_id=%s", user_id)
 
+  # A successful visible-delete call or an absent Auth user is not settlement.
+  # Report the identity-removal operations separately; no final closure here.
   return AccountDeleteResponse(
-    deleted=True,
-    status="completed",
     fenced_at=fenced_at,
     replayed=replayed,
-    pending_buckets=[],
+    pending_buckets=pending_buckets,
+    profile_deleted=True,
     auth_deleted=True,
   )
 

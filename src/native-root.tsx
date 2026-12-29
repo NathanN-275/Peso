@@ -1086,7 +1086,6 @@ function AppContent() {
             onAddPress={authNavigation.toAddVideo}
             onProfilePress={handleProfileRoute}
             onManageSavedVideos={handleHomeRoute}
-            onAccountDeleted={authNavigation.toWelcome}
           />
         );
       }

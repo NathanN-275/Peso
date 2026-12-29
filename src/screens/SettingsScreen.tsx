@@ -18,6 +18,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { BackendHttpError, deleteAccount } from '../../lib/backendApi';
+import { ACCOUNT_DELETION_UNCONFIRMED, accountDeletionNoticeText, getAccountDeletionNotice } from '../../lib/accountDeletionStatus';
 import { getPrivateMediaEpoch, registerPrivateMediaRelease } from '../../lib/privateMediaLifecycle';
 import {
   getProfileDisplayName,
@@ -48,7 +49,6 @@ type SettingsScreenProps = {
   onAddPress?: () => void;
   onProfilePress?: () => void;
   onManageSavedVideos?: () => void;
-  onAccountDeleted?: () => void;
 };
 
 const DELETE_CONFIRMATION_TEXT = 'DELETE';
@@ -120,7 +120,6 @@ export default function SettingsScreen({
   onAddPress,
   onProfilePress,
   onManageSavedVideos,
-  onAccountDeleted,
 }: SettingsScreenProps) {
   const { session, user, mediaSessionKey, signOut, lockDeletedAccount, recheckAccountAccess } = useAuth();
   const mounted = useRef(true);
@@ -423,19 +422,18 @@ export default function SettingsScreen({
 
     try {
       const result = await deleteAccount(session.access_token);
-      const pending = result.status === 'pending_orphan_reconciliation' || !result.deleted;
-      lockDeletedAccount();
-      if (pending) Alert.alert('Account locked', 'Cleanup is still pending. For help, email support@usepeso.com.');
+      const notice = getAccountDeletionNotice(result);
+      if (!notice) throw new Error(ACCOUNT_DELETION_UNCONFIRMED);
+      lockDeletedAccount(notice);
+      Alert.alert('Account locked', accountDeletionNoticeText(notice));
       try {
         await signOut();
       } catch {
         return;
       }
       setDeleteDialogVisible(false);
-      if (!pending) onAccountDeleted?.();
-    } catch (error) {
-      recheckAccountAccess();
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to delete account.');
+    } catch {
+      recheckAccountAccess('deletion_unconfirmed');
     } finally {
       setDeletingAccount(false);
     }
@@ -601,7 +599,7 @@ export default function SettingsScreen({
         <SettingsAction
           icon="trash-outline"
           label="Delete Account"
-          detail="Remove profile, videos, and auth account"
+          detail="Lock account access and request data removal"
           destructive
           onPress={() => {
             setDeleteConfirmation('');
@@ -680,7 +678,7 @@ export default function SettingsScreen({
             />
             <View style={styles.deleteDialog}>
               <Text style={styles.deleteTitle}>Delete Account</Text>
-              <Text style={styles.deleteCopy}>Type DELETE to confirm.</Text>
+              <Text style={styles.deleteCopy}>Type DELETE to request permanent account deletion. Access stays locked once accepted; file or sign-in removal may remain pending.</Text>
               <TextInput
                 value={deleteConfirmation}
                 onChangeText={setDeleteConfirmation}

@@ -385,6 +385,7 @@ function settingsHarness({ picker = async () => ({ canceled: true }), save = asy
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '../../context/AuthContext': { useAuth: () => auth },
     '../../lib/backendApi': { BackendHttpError: HttpError },
+    '../../lib/accountDeletionStatus': loadTs('../lib/accountDeletionStatus.ts', {}),
     '../../lib/privateMediaLifecycle': { getPrivateMediaEpoch: () => 0, registerPrivateMediaRelease: () => () => {} },
     '../../lib/avatarReader': { subscribeProfileAvatarRelease: (callback) => { releaseAvatar = callback; return () => {}; } },
     '../../lib/profile': {
