@@ -3,8 +3,9 @@
 Implementation prepared; production activation and monitoring are not verified.
 The [owner preferences](../../config/public-beta-owner-preferences.json) set a
 $45 projected monthly intake stop and a $50 monthly budget for PesoDatabase
-(`jfgiydtrskpqxyorvvbc`). Actual spend notifications occur at $15, $25, $35
-and $50. These settings do not authorize a launch, resumption or capacity increase.
+(`jfgiydtrskpqxyorvvbc`). Configured actual-spend notification thresholds are
+$15, $25, $35 and $50. These settings do not authorize a launch, resumption or
+capacity increase.
 
 ## Measurements and behavior
 
