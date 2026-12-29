@@ -612,3 +612,24 @@ test('web login receives only a confirmed deletion notice and clears it on the n
   f.publish(ready(null, 4, 'SIGNED_OUT'));
   assert.equal(f.value().signedOutDeletionNotice, null);
 });
+
+test('a signed-out deletion notice is neither restored on a fresh AuthProvider nor inherited by a second signed-out account', async () => {
+  const first = contextFixture();
+  first.render(); first.effects(); await tick();
+  first.value().lockDeletedAccount('identity_removed');
+  first.publish(ready(null, 2, 'SIGNED_OUT'));
+  assert.equal(first.value().signedOutDeletionNotice, 'identity_removed');
+
+  const fresh = contextFixture();
+  fresh.publish(ready(null, 0, 'INITIAL_SESSION'));
+  fresh.render(); fresh.effects(); await tick();
+  assert.equal(fresh.value().signedOutDeletionNotice, null);
+
+  first.publish({ ...ready(B, 3), status: 'pending' });
+  assert.equal(first.value().signedOutDeletionNotice, null);
+  first.publish(ready(B, 4)); await tick();
+  assert.equal(first.value().session, B);
+  assert.equal(first.value().signedOutDeletionNotice, null);
+  first.publish(ready(null, 5, 'SIGNED_OUT'));
+  assert.equal(first.value().signedOutDeletionNotice, null);
+});
