@@ -2,7 +2,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 import check_staging_activation as api_only
-from test_check_staging_activation import fixture, running, NOW
+from test_check_staging_activation import fixture, running, NOW, assert_deploy_trigger_evidence
 from check_staging_activation import check
 
 class Rehearsal(unittest.TestCase):
@@ -39,6 +39,17 @@ class Rehearsal(unittest.TestCase):
             outcome = self.verify(r)
             self.assertFalse(outcome["authorization_granted"])
             self.assertEqual(outcome["scope"], "api-only")
+
+    def test_deploy_trigger_evidence_each_phase(self):
+        for receipt in (self.held, self.active, self.restored):
+            assert_deploy_trigger_evidence(self, receipt, self.verify)
+
+    def test_legacy_predecessor_cannot_support_a_new_readback(self):
+        for phase, predecessor in ((self.active, self.held), (self.restored, self.active)):
+            with self.subTest(phase=phase["phase"]), patch.dict(predecessor["proofs"], clear=False):
+                del predecessor["proofs"]["deploy_hooks_fenced"]
+                with self.assertRaisesRegex(ValueError, "Missing"):
+                    self.verify(phase)
 
     def test_reject_drift(self):
         for r in (self.held, self.active, self.restored):

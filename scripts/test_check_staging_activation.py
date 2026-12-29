@@ -48,6 +48,29 @@ def running(held):
     return receipt
 
 
+def assert_deploy_trigger_evidence(case, receipt, verify):
+    # Field names intentionally independent of the validator: old receipts omit both.
+    keys = ("blueprint_sync_fenced", "deploy_hooks_fenced")
+    valid = deepcopy(receipt)
+    valid["proofs"].update(dict.fromkeys(keys, True))
+    case.assertFalse(verify(valid)["authorization_granted"])
+    legacy = deepcopy(valid)
+    for key in keys:
+        del legacy["proofs"][key]
+    with case.assertRaisesRegex(ValueError, "Missing"):
+        verify(legacy)
+    for key in keys:
+        for invalid, diagnostic in ((None, "unknown"), (1, "unknown"), (False, "not fenced"), ("omit", "Missing")):
+            with case.subTest(phase=receipt["phase"], proof=key, invalid=invalid):
+                sample = deepcopy(valid)
+                if invalid == "omit":
+                    del sample["proofs"][key]
+                else:
+                    sample["proofs"][key] = invalid
+                with case.assertRaisesRegex(ValueError, diagnostic):
+                    verify(sample)
+
+
 class StagingActivationTests(unittest.TestCase):
     def setUp(self):
         deny_network = patch("socket.socket", side_effect=AssertionError("network forbidden"))
@@ -160,6 +183,13 @@ class StagingActivationTests(unittest.TestCase):
         for dt in (-6, 16, 46, 55):
             with self.subTest(dt=dt), self.assertRaises(ValueError):
                 self.verify(self.held, now=NOW+timedelta(minutes=dt))
+
+    def test_deploy_trigger_evidence_each_phase(self):
+        active = running(self.held)
+        restored = dict(self.held, phase="restored", observed_utc="2032-04-01T12:05:00Z")
+        for receipt, prior in ((self.held, {}), (active, {"held": self.held}),
+                               (restored, {"held": self.held, "running": active})):
+            assert_deploy_trigger_evidence(self, receipt, lambda r: self.verify(r, **prior))
 
     def test_shutdown_margin_even_with_fresh_readbacks(self):
         now = utc("2032-04-01T12:50:00Z")
