@@ -66,6 +66,7 @@ async function main() {
         if (url.origin === 'https://fixture.supabase.co') return url.pathname === '/auth/v1/user' ? json(user) : route.abort();
         if (url.origin !== base && url.origin !== 'https://api.fixture.test') return route.abort();
         if (url.origin === 'https://api.fixture.test') {
+          if (url.pathname === '/account/access') return json({ user_id: owner });
           if (url.pathname === '/health') return json({ status: 'ok' });
           if (url.pathname === '/videos/capabilities') return json({ side_squat_quality_preflight: true, quality_preflight_versions: ['side-squat-preflight-v1'] });
           if (url.pathname === '/upload-reservations' && request.method() === 'POST') {
@@ -128,7 +129,7 @@ async function main() {
       await page.getByText('Video queued', { exact: true }).waitFor();
       if (width > 767) {
         await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-        await page.getByLabel('Peso logo placeholder', { exact: true }).waitFor();
+        await page.getByLabel('Peso', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Expand sidebar' }).click();
       }
       await page.screenshot({ path: path.join(media, `home-${width}.png`) });

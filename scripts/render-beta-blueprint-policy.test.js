@@ -62,6 +62,9 @@ test('production API and worker have independent plans, staging stays paired', (
   assert.equal(staging[1].name, 'peso-public-beta-staging-worker');
 
   const preferences = require('../config/public-beta-owner-preferences.json');
+  const example = fs.readFileSync(path.join(root, 'backend/.env.example'), 'utf8');
+  assert.equal(example.match(/^INTAKE_STOP_PROJECTED_MONTHLY_USD=(.*)$/m)?.[1],
+    String(preferences.stop_new_uploads_at_projected_monthly_usd));
   const stagingBinding = require('../config/staging-web-release-binding.json');
   for (const [services, environment, project, cors] of [
     [[api, workerOnly[0]], 'production', preferences.supabase_project_ref, { sync: false }],

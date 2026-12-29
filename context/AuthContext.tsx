@@ -34,6 +34,7 @@ type AuthContextValue = {
   resetPasswordForEmail: (email: string, captchaToken: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
   activatePasswordRecoveryMode: (expectedSessionKey: string | null) => boolean;
+  signedOutDeletionNotice: AccountDeletionNotice | null;
   lockDeletedAccount: (notice?: AccountDeletionNotice) => void;
   recheckAccountAccess: (reason?: 'deletion_unconfirmed') => void;
   signOut: () => Promise<void>;
@@ -160,7 +161,7 @@ function getAuthRedirectUrl(route: 'login' | 'reset' = 'reset') {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState(getAcceptedAuthSnapshot);
   const [access, setAccess] = useState<{ owner: string; status: 'active' | 'locked' | 'unavailable' } | null>(null);
-  const [deletionNotice, setDeletionNotice] = useState<{ owner: string; notice: AccountDeletionNotice | 'unconfirmed' } | null>(null);
+  const [deletionNotice, setDeletionNotice] = useState<{ owner: string | null; notice: AccountDeletionNotice | 'unconfirmed' } | null>(null);
   const [accessRetry, setAccessRetry] = useState(0);
   const [logoutFailed, setLogoutFailed] = useState(false);
   const [initializationError, setInitializationError] = useState<string | null>(null);
@@ -178,7 +179,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!active) return;
       setSnapshot(next);
       if (next.status !== 'ready') return;
-      setDeletionNotice(previous => previous?.owner === next.session?.user.id ? previous : null);
+      setDeletionNotice(previous => {
+        if (!previous) return null;
+        if (next.session) return previous.owner === next.session.user.id ? previous : null;
+        // The lock gate unmounts Settings, so a successful retry must reach Login here.
+        return Platform.OS === 'web' && next.event === 'SIGNED_OUT' && previous.notice !== 'unconfirmed'
+          ? { owner: null, notice: previous.notice } : null;
+      });
       if (!next.session) {
         setAccess(null);
         setLogoutFailed(false);
@@ -257,6 +264,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     initializing,
     configError: supabaseConfigError,
     passwordRecoveryMode,
+    signedOutDeletionNotice: snapshot.status === 'ready' && !session && deletionNotice?.owner === null
+      && deletionNotice.notice !== 'unconfirmed' ? deletionNotice.notice : null,
     async signInWithEmail(email, password, captchaToken) {
       // Password login is a thin wrapper over Supabase auth.
       if (!supabase) {
