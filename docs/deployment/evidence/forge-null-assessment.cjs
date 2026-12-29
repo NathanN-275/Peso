@@ -13,7 +13,7 @@ const invalid = /valid RSASSA-PKCS1-v1_5 DigestInfo/;
 for (const exponent of [3, 65537]) {
   // Synthetic keys are generated in memory only, never printed or saved.
   const keys = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 1024, publicExponent: exponent,
+    modulusLength: 2048, publicExponent: exponent,
     privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
     publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
   });

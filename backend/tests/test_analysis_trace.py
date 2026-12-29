@@ -79,6 +79,7 @@ class AnalysisTraceServiceTest(unittest.TestCase):
     service = self._service(max_runs=2)
     first = self._start(service, video_id="video-1")
     first.complete({}, {})
+    service.save_feedback(first.run_id, USER_ID, [])
     second = self._start(service, video_id="video-2")
     second.complete({}, {})
     running = self._start(service, video_id="video-running")
@@ -89,6 +90,7 @@ class AnalysisTraceServiceTest(unittest.TestCase):
 
     self.assertEqual({run["run_id"] for run in runs}, {second.run_id, third.run_id, running.run_id})
     self.assertFalse((self.trace_dir / f"{first.run_id}.json").exists())
+    self.assertFalse((service.feedback_dir / f"{first.run_id}.json").exists())
     self.assertTrue((self.trace_dir / f"{running.run_id}.json").exists())
 
   def test_export_contains_only_redacted_diagnostic_artifacts(self) -> None:
@@ -179,6 +181,136 @@ class AnalysisTraceServiceTest(unittest.TestCase):
     self.assertEqual(barbell["payload"]["barbell_path"]["points"][0]["x"], 0.5)
     self.assertNotIn("descriptor", barbell["payload"]["barbell_path"]["points"][0])
     self.assertEqual(barbell["payload"]["diagnostics"]["frames"], {"item_count": 30})
+
+  def _outside_trace_fixture(self, service, run_id: str) -> Path:
+    # A synthetic owned-looking record outside the trace and feedback roots,
+    # but still inside this test's private temporary directory.
+    trace = self._start(service)
+    trace.complete({}, {})
+    document = json.loads((self.trace_dir / f"{trace.run_id}.json").read_text())
+    document["run_id"] = run_id
+    outside = Path(self.temporary_directory.name) / "outside.json"
+    outside.write_text(json.dumps(document), encoding="utf-8")
+    return outside
+
+  def test_invalid_run_ids_do_not_read_sibling_trace_files(self) -> None:
+    service = self._service()
+    outside = self._outside_trace_fixture(service, "../outside")
+    reloaded = self._service()
+    for run_id in ("../outside", str(outside.with_suffix("")), "outside", "..\\outside"):
+      with self.subTest(run_id=run_id):
+        self.assertIsNone(reloaded.get_run(run_id, USER_ID))
+        self.assertIsNone(reloaded.get_review(run_id, USER_ID))
+        self.assertIsNone(reloaded.get_feedback(run_id, USER_ID))
+        self.assertIsNone(reloaded.build_export(run_id, USER_ID))
+        self.assertIsNone(reloaded.build_feedback_export(run_id, USER_ID))
+        self.assertEqual(list(reloaded.iter_events(run_id, USER_ID)), [])
+
+  def test_only_recorder_generated_uuid4_spelling_can_name_a_record(self) -> None:
+    service = self._service()
+    trace = self._start(service)
+    trace.complete({}, {})
+    document = json.loads((self.trace_dir / f"{trace.run_id}.json").read_text())
+    reloaded = self._service()
+    aliases = ("outside", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", trace.run_id.replace("-", ""), "11111111-1111-1111-8111-111111111111")
+    for run_id in aliases:
+      with self.subTest(run_id=run_id):
+        record = {**document, "run_id": run_id}
+        (self.trace_dir / f"{run_id}.json").write_text(json.dumps(record), encoding="utf-8")
+        self.assertIsNone(reloaded.get_run(run_id, USER_ID))
+        self.assertIsNone(reloaded.save_feedback(run_id, USER_ID, []))
+    self.assertEqual([run["run_id"] for run in reloaded.list_runs(USER_ID)], [trace.run_id])
+
+  def test_invalid_run_id_cannot_overwrite_sibling_via_feedback(self) -> None:
+    service = self._service()
+    outside = self._outside_trace_fixture(service, "../outside")
+    original = outside.read_bytes()
+    self.assertIsNone(service.save_feedback("../outside", USER_ID, [{"id": "fixture"}]))
+    self.assertEqual(outside.read_bytes(), original)
+
+  def test_disk_trace_id_must_match_its_canonical_filename_and_not_be_a_symlink(self) -> None:
+    service = self._service()
+    trace = self._start(service)
+    trace.complete({}, {})
+    path = self.trace_dir / f"{trace.run_id}.json"
+    document = json.loads(path.read_text())
+    outside = Path(self.temporary_directory.name) / "outside.json"
+    path.replace(outside)
+    path.symlink_to(outside)
+    reloaded = self._service()
+    self.assertIsNone(reloaded.get_run(trace.run_id, USER_ID))
+    self.assertEqual(reloaded.list_runs(USER_ID), [])
+    path.unlink()
+    document["run_id"] = "../outside"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    self.assertIsNone(reloaded.get_run(trace.run_id, USER_ID))
+    self.assertEqual(reloaded.list_runs(USER_ID), [])
+    self.assertTrue(outside.is_file())
+
+  def test_pruning_does_not_unlink_a_sibling_from_malformed_disk_metadata(self) -> None:
+    service = self._service(max_runs=1)
+    outside = self._outside_trace_fixture(service, "../outside")
+    # The malformed record is an older completed run; never use its untrusted
+    # embedded identifier to choose a path for cleanup.
+    first = service.list_runs(USER_ID)[0]["run_id"]
+    malformed = json.loads(outside.read_text())
+    malformed["created_at"] = malformed["finished_at"] = "2000-01-01T00:00:00+00:00"
+    (self.trace_dir / f"{first}.json").write_text(json.dumps(malformed), encoding="utf-8")
+    reloaded = self._service(max_runs=1)
+    current = self._start(reloaded)
+    current.complete({}, {})
+    self.assertTrue(outside.is_file())
+    self.assertEqual([run["run_id"] for run in reloaded.list_runs(USER_ID)], [current.run_id])
+
+  def test_feedback_symlink_does_not_read_or_replace_external_record(self) -> None:
+    service = self._service()
+    trace = self._start(service)
+    trace.complete({}, {})
+    outside = Path(self.temporary_directory.name) / "outside-feedback.json"
+    outside.write_text(json.dumps({"run_id": trace.run_id, "user_id": USER_ID, "annotations": [{"id": "outside"}]}))
+    original = outside.read_bytes()
+    service.feedback_dir.mkdir()
+    link = service.feedback_dir / f"{trace.run_id}.json"
+    link.symlink_to(outside)
+    self.assertEqual(service.get_feedback(trace.run_id, USER_ID)["annotations"], [])
+    self.assertIsNone(service.save_feedback(trace.run_id, USER_ID, [{"id": "fixture"}]))
+    self.assertTrue(link.is_symlink())
+    self.assertEqual(outside.read_bytes(), original)
+
+  def test_feedback_write_does_not_follow_a_preexisting_temporary_symlink(self) -> None:
+    service = self._service()
+    trace = self._start(service)
+    trace.complete({}, {})
+    outside = Path(self.temporary_directory.name) / "outside-tmp.json"
+    outside.write_text("synthetic sentinel", encoding="utf-8")
+    service.feedback_dir.mkdir()
+    link = service.feedback_dir / f"{trace.run_id}.tmp"
+    link.symlink_to(outside)
+    self.assertIsNotNone(service.save_feedback(trace.run_id, USER_ID, [{"id": "fixture"}]))
+    self.assertEqual(outside.read_text(), "synthetic sentinel")
+    self.assertTrue(link.is_symlink())
+    self.assertFalse((service.feedback_dir / f"{trace.run_id}.json").is_symlink())
+
+  def test_feedback_directory_symlink_is_not_a_trusted_storage_root(self) -> None:
+    service = self._service()
+    trace = self._start(service)
+    trace.complete({}, {})
+    outside = Path(self.temporary_directory.name) / "outside-feedback"
+    outside.mkdir()
+    service.feedback_dir.symlink_to(outside, target_is_directory=True)
+    self.assertIsNone(service.save_feedback(trace.run_id, USER_ID, [{"id": "fixture"}]))
+    self.assertEqual(list(outside.iterdir()), [])
+
+  def test_valid_feedback_is_available_after_service_reload(self) -> None:
+    service = self._service()
+    trace = self._start(service)
+    trace.complete({}, {})
+    service.save_feedback(trace.run_id, USER_ID, [{"id": "fixture", "status": "good"}])
+    reloaded = self._service()
+    self.assertIsNotNone(reloaded.get_run(trace.run_id, USER_ID))
+    self.assertEqual(reloaded.get_feedback(trace.run_id, USER_ID)["annotations"][0]["id"], "fixture")
+    self.assertIsNotNone(reloaded.build_feedback_export(trace.run_id, USER_ID))
+    self.assertIsNone(reloaded.get_feedback(trace.run_id, OTHER_USER_ID))
 
   def test_owner_cannot_read_another_users_trace(self) -> None:
     service = self._service()

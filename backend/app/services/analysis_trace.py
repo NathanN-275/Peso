@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import math
+import tempfile
 import threading
 import zipfile
 from dataclasses import asdict, is_dataclass
@@ -12,7 +13,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Generator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from .config import get_settings
 
@@ -62,6 +63,81 @@ EXPORT_REDACTED_COMPACT_KEYS = {
   "exporturl",
   "downloadurl",
 }
+
+
+def _canonical_run_id(value: Any) -> str | None:
+  # The recorder issues lowercase, hyphenated UUIDv4 identifiers only.
+  if not isinstance(value, str):
+    return None
+  try:
+    parsed = UUID(value)
+  except ValueError:
+    return None
+  canonical = str(parsed)
+  return canonical if parsed.version == 4 and canonical == value else None
+
+
+def _storage_root(directory: Path) -> Path | None:
+  try:
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+      return None
+    return directory.resolve()
+  except (OSError, RuntimeError):
+    return None
+
+
+def _run_path(directory: Path, run_id: Any) -> Path | None:
+  canonical = _canonical_run_id(run_id)
+  if canonical is None:
+    return None
+  root = _storage_root(directory)
+  if root is None:
+    return None
+  path = root / f"{canonical}.json"
+  try:
+    if path.is_symlink() or path.resolve().parent != root:
+      return None
+    if path.exists() and not path.is_file():
+      return None
+  except (OSError, RuntimeError):
+    return None
+  return path
+
+
+def _read_run_document(directory: Path, run_id: str) -> dict[str, Any] | None:
+  path = _run_path(directory, run_id)
+  if path is None:
+    return None
+  try:
+    if not path.is_file():
+      return None
+    document = json.loads(path.read_text(encoding="utf-8"))
+  except (OSError, UnicodeError, json.JSONDecodeError):
+    return None
+  return document if isinstance(document, dict) and document.get("run_id") == path.stem else None
+
+
+def _write_run_document(directory: Path, document: dict[str, Any]) -> bool:
+  destination = _run_path(directory, document.get("run_id"))
+  if destination is None:
+    return False
+  destination.parent.mkdir(parents=True, exist_ok=True)
+  if _run_path(directory, document.get("run_id")) != destination:
+    return False
+  # Use an exclusive, unique file rather than opening a predictable .tmp path.
+  temporary: Path | None = None
+  try:
+    with tempfile.NamedTemporaryFile(
+      mode="w", encoding="utf-8", dir=destination.parent, suffix=".tmp", delete=False,
+    ) as handle:
+      temporary = Path(handle.name)
+      handle.write(json.dumps(document, separators=(",", ":")))
+    temporary.replace(destination)
+    temporary = None
+  finally:
+    if temporary is not None:
+      temporary.unlink(missing_ok=True)
+  return True
 
 
 def _utc_now() -> str:
@@ -310,7 +386,8 @@ class AnalysisTraceService:
         "updated_at": _utc_now(),
         "annotations": _json_safe(annotations),
       }
-      self._persist_feedback_locked(document)
+      if not _write_run_document(self.feedback_dir, document):
+        return None
       return self._public_feedback(document)
 
   def build_feedback_export(self, run_id: str, user_id: str) -> bytes | None:
@@ -337,54 +414,31 @@ class AnalysisTraceService:
     })
 
   def _persist_locked(self, document: dict[str, Any]) -> None:
-    self.trace_dir.mkdir(parents=True, exist_ok=True)
-    destination = self.trace_dir / f"{document['run_id']}.json"
-    temporary = destination.with_suffix(".tmp")
-    temporary.write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
-    temporary.replace(destination)
-
-  def _persist_feedback_locked(self, document: dict[str, Any]) -> None:
-    self.feedback_dir.mkdir(parents=True, exist_ok=True)
-    destination = self._feedback_path(document["run_id"])
-    temporary = destination.with_suffix(".tmp")
-    temporary.write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
-    temporary.replace(destination)
+    if not _write_run_document(self.trace_dir, document):
+      raise OSError("Unsafe local analysis trace destination")
 
   def _document_locked(self, run_id: str) -> dict[str, Any] | None:
-    if run_id in self._runs:
-      return self._runs[run_id]
-    path = self.trace_dir / f"{run_id}.json"
-    if not path.is_file():
+    canonical = _canonical_run_id(run_id)
+    if canonical is None:
       return None
-    try:
-      return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-      return None
+    if canonical in self._runs:
+      return self._runs[canonical]
+    return _read_run_document(self.trace_dir, canonical)
 
   def _all_documents_locked(self) -> list[dict[str, Any]]:
     documents = {run_id: document for run_id, document in self._runs.items()}
-    if self.trace_dir.is_dir():
-      for path in self.trace_dir.glob("*.json"):
+    root = _storage_root(self.trace_dir)
+    if root is not None and root.is_dir():
+      for path in root.glob("*.json"):
         if path.stem in documents:
           continue
-        try:
-          documents[path.stem] = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-          continue
+        document = _read_run_document(self.trace_dir, path.stem)
+        if document is not None:
+          documents[path.stem] = document
     return list(documents.values())
 
   def _feedback_document_locked(self, run_id: str) -> dict[str, Any] | None:
-    path = self._feedback_path(run_id)
-    if not path.is_file():
-      return None
-    try:
-      document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-      return None
-    return document if str(document.get("run_id") or "") == run_id else None
-
-  def _feedback_path(self, run_id: str) -> Path:
-    return self.feedback_dir / f"{run_id}.json"
+    return _read_run_document(self.feedback_dir, run_id)
 
   @staticmethod
   def _is_owned_by(document: dict[str, Any], user_id: str) -> bool:
@@ -602,12 +656,14 @@ class AnalysisTraceService:
     )
     finished = [document for document in documents if document.get("status") != "running"]
     for document in finished[self.max_runs:]:
-      run_id = str(document.get("run_id") or "")
-      if not run_id:
+      run_id = _canonical_run_id(document.get("run_id"))
+      if run_id is None:
         continue
       self._runs.pop(run_id, None)
-      (self.trace_dir / f"{run_id}.json").unlink(missing_ok=True)
-      self._feedback_path(run_id).unlink(missing_ok=True)
+      for directory in (self.trace_dir, self.feedback_dir):
+        path = _run_path(directory, run_id)
+        if path is not None:
+          path.unlink(missing_ok=True)
 
   @staticmethod
   def _stage_events_csv(document: dict[str, Any]) -> str:

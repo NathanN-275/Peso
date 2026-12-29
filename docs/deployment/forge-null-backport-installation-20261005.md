@@ -118,3 +118,13 @@ approval is required before any policy change. Do not treat successful local
 tests as a release-gate pass or proceed to deployment on this evidence alone.
 No domain-term change or hard-to-reverse deployment decision was made, so
 neither `CONTEXT.md` nor an ADR was changed.
+
+## 2026-12-29 reproducibility note
+
+The historical installation results above are unchanged. The linked helper now
+uses 2048-bit synthetic RSA fixtures; the exact original helper is preserved at
+`7a30e2f0300138a65da3568daa71e8498c8a144e:docs/deployment/evidence/forge-null-assessment.cjs`
+with SHA-256 `4f923cedd9a04de3993847837e8845cb949666a9aee6532001e0b74b1db8d191`.
+See the [assessment reproducibility note](forge-null-backport-assessment-20261005.md#2026-12-29-reproducibility-note)
+for the revised helper checksum and current Forge comparison; neither replaces
+the original evidence.
