@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import weakref
 from uuid import UUID
 
@@ -442,6 +442,95 @@ class SavedLiftExportServiceTest(unittest.TestCase):
       self.assertEqual(legacy["download_expires_in"], 300)
       storage.create_signed_url.assert_called_once_with(path, expires_in=300)
       self.assertEqual(verify.call_args_list, [call(storage, publication), call(storage, publication)])
+
+  def test_archive_expired_during_metadata_readback_is_unavailable_without_signing(self) -> None:
+    for private_media in (False, True):
+      with self.subTest(private_media=private_media):
+        service, _, jobs, _, storage = self._service()
+        service.settings = settings(private_media_enabled=private_media)
+        observed = [datetime(2026, 12, 29, 22, 0, tzinfo=timezone.utc)]
+        class Clock(datetime):
+          @classmethod
+          def now(cls, tz=None):
+            return observed[0]
+        path = f"{USER_ID}/{JOB_ID}-{ATTEMPT_ID}.zip"
+        expiry = observed[0] + timedelta(seconds=2)
+        jobs.require_owned.return_value = {
+          "id": JOB_ID, "user_id": USER_ID, "status": "completed", "archive_path": path,
+          "created_at": observed[0].isoformat(), "expires_at": expiry.isoformat(),
+        }
+        def metadata_readback(*_args):
+          observed[0] = expiry
+        with patch("app.services.saved_lift_exports.datetime", Clock), \
+            patch("app.services.saved_lift_exports.read_published_archive",
+                  return_value={"storage_path": path, "size_bytes": 10}), \
+            patch("app.services.saved_lift_exports.require_cached_export_object", side_effect=metadata_readback):
+          projection = service.job_projection(JOB_ID, USER_ID)
+        self.assertEqual(projection["status"], "expired")
+        self.assertIsNone(projection["download_url"])
+        self.assertIsNone(projection["download_expires_in"])
+        storage.create_signed_url.assert_not_called()
+        storage.delete_storage_path.assert_called_once_with(path)
+        jobs.mark_expired.assert_called_once_with(JOB_ID, USER_ID)
+
+  def test_archive_expired_during_readback_preserves_cleanup_retry_on_failure(self) -> None:
+    service, _, jobs, _, storage = self._service()
+    service.settings = settings(private_media_enabled=False)
+    observed = [datetime(2026, 12, 29, 22, 0, tzinfo=timezone.utc)]
+    class Clock(datetime):
+      @classmethod
+      def now(cls, tz=None):
+        return observed[0]
+    path = f"{USER_ID}/{JOB_ID}-{ATTEMPT_ID}.zip"
+    expiry = observed[0] + timedelta(seconds=2)
+    jobs.require_owned.return_value = {
+      "id": JOB_ID, "user_id": USER_ID, "status": "completed", "archive_path": path,
+      "created_at": observed[0].isoformat(), "expires_at": expiry.isoformat(),
+    }
+    storage.delete_storage_path.side_effect = RuntimeError("synthetic cleanup failure")
+    def metadata_readback(*_args):
+      observed[0] = expiry
+    with patch("app.services.saved_lift_exports.datetime", Clock), \
+        patch("app.services.saved_lift_exports.read_published_archive",
+              return_value={"storage_path": path, "size_bytes": 10}), \
+        patch("app.services.saved_lift_exports.require_cached_export_object", side_effect=metadata_readback), \
+        self.assertLogs("app.services.saved_lift_exports", level="WARNING"):
+      projection = service.job_projection(JOB_ID, USER_ID)
+    self.assertEqual(projection["status"], "expired")
+    self.assertIsNone(projection["download_url"])
+    self.assertIsNone(projection["download_expires_in"])
+    storage.create_signed_url.assert_not_called()
+    storage.delete_storage_path.assert_called_once_with(path)
+    jobs.mark_expired.assert_not_called()
+
+  def test_legacy_archive_signing_ttl_is_recomputed_after_metadata_readback(self) -> None:
+    service, _, jobs, _, storage = self._service()
+    service.settings = settings(private_media_enabled=False)
+    observed = [datetime(2026, 12, 29, 22, 0, tzinfo=timezone.utc)]
+    class Clock(datetime):
+      @classmethod
+      def now(cls, tz=None):
+        return observed[0]
+    path = f"{USER_ID}/{JOB_ID}-{ATTEMPT_ID}.zip"
+    expiry = observed[0] + timedelta(seconds=10)
+    jobs.require_owned.return_value = {
+      "id": JOB_ID, "user_id": USER_ID, "status": "completed", "archive_path": path,
+      "created_at": observed[0].isoformat(), "expires_at": expiry.isoformat(),
+    }
+    storage.create_signed_url.return_value = "https://example.supabase.co/synthetic-signed-archive"
+    def metadata_readback(*_args):
+      observed[0] = expiry - timedelta(seconds=4, milliseconds=500)
+    with patch("app.services.saved_lift_exports.datetime", Clock), \
+        patch("app.services.saved_lift_exports.read_published_archive",
+              return_value={"storage_path": path, "size_bytes": 10}), \
+        patch("app.services.saved_lift_exports.require_cached_export_object", side_effect=metadata_readback):
+      projection = service.job_projection(JOB_ID, USER_ID)
+    self.assertEqual(projection["status"], "completed")
+    self.assertEqual(projection["download_expires_in"], 4)
+    self.assertEqual(projection["download_url"], storage.create_signed_url.return_value)
+    storage.create_signed_url.assert_called_once_with(path, expires_in=4)
+    storage.delete_storage_path.assert_not_called()
+    jobs.mark_expired.assert_not_called()
 
   def test_create_route_queues_processing_and_returns_owner_scoped_projection(self) -> None:
     service = MagicMock()
