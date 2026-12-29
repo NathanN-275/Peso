@@ -1,10 +1,11 @@
 # Intake stop and manual recovery
 
 Implementation prepared; production activation and monitoring are not verified.
-Nathan approved PesoDatabase (`jfgiydtrskpqxyorvvbc`), a $50 monthly budget,
-a $50 projected monthly spend intake stop, and actual monthly spend notifications
-at $15, $25, $35 and $50 on September 22, 2026. No public launch, paid service
-resumption or capacity increase is authorized by these preferences.
+The [owner preferences](../../config/public-beta-owner-preferences.json) set a
+$45 projected monthly intake stop and a $50 monthly budget for PesoDatabase
+(`jfgiydtrskpqxyorvvbc`). Configured actual-spend notification thresholds are
+$15, $25, $35 and $50. These settings do not authorize a launch, resumption or
+capacity increase.
 
 ## Measurements and behavior
 
@@ -35,7 +36,7 @@ storage inventory, using complete paginated results.
 
 `INTAKE_STOP_PROJECTED_MONTHLY_USD` must contain Nathan's reviewed integer dollar
 threshold (1–50); blank configuration returns 503. The example environment leaves
-it at Nathan's approved $50 value. Actual spend and projected spend are separate
+it at the reviewed $45 value. Actual spend and projected spend are separate
 required measurements. The response lists reached actual-spend milestones in
 `actual_spend_milestones_usd` ($15, $25, $35, $50); this is **not** a notification
 delivery receipt. A sample
@@ -181,8 +182,8 @@ ledger. The workflow intentionally has no GitHub write permission.
 
 The runner rejects missing, malformed, future-dated, or more-than-24-hour-old
 entries and calls `disable_video_upload_admission` directly in PesoDatabase.
-It also stops intake when the sum of three projected monthly totals is at
-least $50. Healthy runs never reopen intake. The `budget_alert_delivery` table
+It also stops intake when projected monthly provider charges and any supplied
+overhead reach $45. Healthy runs never reopen intake. The `budget_alert_delivery` table
 records each actual-spend milestone ($15, $25, $35, $50) once per UTC month.
 Failed Gmail sends are retried; a send that succeeds just before an interrupted
 acknowledgement may result in a duplicate email. If PesoDatabase itself is
@@ -225,9 +226,9 @@ resume a service, shut down writers, or deploy.
 ## Hosted acceptance before activation
 
 1. In the approved staging media window, verify the API and Supabase project
-   binding, the active candidate, the $50 threshold and the initial admission
+   binding, the active candidate, the $45 projected threshold and the initial admission
    state. Use the staging-only budget token. Accept one owned test reservation,
-   then submit an approved $50 projected-spend test to the staging evaluation
+   then submit an approved $45 projected-spend test to the staging evaluation
    endpoint with synthetic actual spend of $0, a current timestamp and measured
    staging storage. Verify the stop reason and that a new request creates no
    reservation. Finish the accepted upload through analysis and playback.

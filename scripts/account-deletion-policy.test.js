@@ -22,8 +22,8 @@ test('Web/native Settings distinguish a known locked account from unconfirmed de
   assert.match(webApp, /accessibilityLabel="Type DELETE to confirm account deletion"/);
   assert.match(webApp, /editable=\{!deletingAccount\}/);
   assert.match(webApp, /disabled=\{!deleteConfirmed \|\| deletingAccount \|\| !session\?\.access_token\}/);
-  assert.match(webApp, /accountDeletionNoticeText\(state\?\.deletionNotice\)/);
-  assert.match(webApp, /deletionPending: true, deletionNotice: notice/);
+  assert.match(webApp, /accountDeletionNoticeText\(signedOutDeletionNotice\)/);
+  assert.doesNotMatch(webApp, /deletionPending: true/);
   assert.match(webApp, /File or sign-in removal may remain pending/);
   for (const source of [webApp, fs.readFileSync(path.join(root, 'src/screens/SettingsScreen.tsx'), 'utf8')]) {
     assert.match(source, /await deleteAccount\(session.access_token\);[^}]+getAccountDeletionNotice\(result\);[^}]+if \(!notice\) throw new Error\(ACCOUNT_DELETION_UNCONFIRMED\);[^}]+lockDeletedAccount\(notice\);[^}]+await signOut\(\)/);

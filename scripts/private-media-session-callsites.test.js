@@ -598,3 +598,17 @@ test('confirmed deletion notice remains on the gate when signout or a stale rech
   f.publish(ready(B, 2)); await tick();
   assert.ok(hasApp()); assert.equal(hasIdentityNotice(), false);
 });
+
+test('web login receives only a confirmed deletion notice and clears it on the next sign-in', async () => {
+  const f = contextFixture();
+  f.render(); f.effects(); await tick();
+  f.value().lockDeletedAccount('identity_removed');
+  assert.equal(f.value().signedOutDeletionNotice, null);
+  f.publish(ready(null, 2, 'SIGNED_OUT'));
+  assert.equal(f.value().signedOutDeletionNotice, 'identity_removed');
+  f.publish(ready(B, 3)); await tick();
+  assert.equal(f.value().signedOutDeletionNotice, null);
+  f.value().recheckAccountAccess('deletion_unconfirmed');
+  f.publish(ready(null, 4, 'SIGNED_OUT'));
+  assert.equal(f.value().signedOutDeletionNotice, null);
+});

@@ -387,7 +387,7 @@ function Field({
 function LoginScreen() {
   const navigate = useNavigate();
   const { state } = useLocation();
-  const { session, signInWithEmail, configError } = useAuth();
+  const { session, signInWithEmail, configError, signedOutDeletionNotice } = useAuth();
   const resetEmail = typeof state?.passwordResetEmail === 'string' ? state.passwordResetEmail : null;
   const [email, setEmail] = useState(resetEmail ?? '');
   const [password, setPassword] = useState('');
@@ -423,9 +423,9 @@ function LoginScreen() {
 
   return (
     <AuthLayout eyebrow="Welcome back" title="Sign in to Peso" description="Use the same account as the mobile app.">
-      {state?.deletionPending === true && (
+      {signedOutDeletionNotice && (
         <Text role="status" aria-live="polite" selectable style={styles.formSuccess}>
-          {accountDeletionNoticeText(state?.deletionNotice)}
+          {accountDeletionNoticeText(signedOutDeletionNotice)}
         </Text>
       )}
       {resetEmail !== null && (
@@ -1791,7 +1791,6 @@ function SettingsScreen() {
         // The lock screen keeps sign-out available after a transport failure.
         return;
       }
-      navigate('/login', { replace: true, state: { deletionPending: true, deletionNotice: notice } });
     } catch {
       recheckAccountAccess('deletion_unconfirmed');
     } finally { setDeletingAccount(false); }
