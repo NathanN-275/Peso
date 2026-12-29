@@ -245,7 +245,15 @@ def _dry_run(entries: dict[str, str], *, overhead_raw: str = "", now: datetime |
     try:
         decision = _evaluate_entries(entries, now=now, overhead_raw=overhead_raw)
     except (ValueError, TypeError, KeyError, RecursionError, DecimalException):
-        missing = [name for provider, name in SECRET_NAMES.items() if not entries.get(provider, "").strip()]
+        # The report may name missing public inputs, but never copy a lookup
+        # name, credential, billing entry, or exception text into the output.
+        missing = []
+        if not entries.get("render", "").strip():
+            missing.append("PESO_RENDER_BILLING_JSON")
+        if not entries.get("supabase", "").strip():
+            missing.append("PESO_SUPABASE_BILLING_JSON")
+        if not entries.get("netlify", "").strip():
+            missing.append("PESO_NETLIFY_BILLING_JSON")
         error_summary = (
             f"Missing billing env vars: {', '.join(missing)}."
             if missing
