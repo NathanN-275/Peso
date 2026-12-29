@@ -159,10 +159,18 @@ class SupabaseBudgetRpc:
             raise RuntimeError(f"Budget RPC {name} did not succeed.") from error
 
 
-def _send_gmail_message(address: str, app_password: str, subject: str, body: str) -> None:
-    if not address or "@" not in address or not app_password:
+def _email_mailbox(address: str, app_password: str) -> Address:
+    # Check local syntax only; SMTP authentication/delivery needs its own proof.
+    if not address or not app_password.strip():
         raise ValueError("Gmail delivery credentials are missing.")
     mailbox = Address(addr_spec=address)
+    if not mailbox.username or not mailbox.domain:
+        raise ValueError("Gmail delivery address is invalid.")
+    return mailbox
+
+
+def _send_gmail_message(address: str, app_password: str, subject: str, body: str) -> None:
+    mailbox = _email_mailbox(address, app_password)
     message = EmailMessage()
     message["From"] = mailbox
     message["To"] = mailbox
@@ -419,9 +427,13 @@ def main(argv: Sequence[str] = ()) -> int:
             os.getenv(SERVICE_KEY_BY_ENVIRONMENT[environment], ""),
             environment=environment,
         )
-        if not address or "@" not in address or not password:
+        try:
+            _email_mailbox(address, password)
+        except Exception:
+            # The parser can raise different exceptions for malformed addresses.
+            # Stop even if no spending milestone needs an email on this run.
             rpc("disable_video_upload_admission", {})
-            raise RuntimeError("The budget alert sender is unavailable.")
+            raise RuntimeError("The budget alert sender is unavailable.") from None
         entries = {provider: os.getenv(name, "") for provider, name in SECRET_NAMES.items()}
         overhead_raw = os.getenv(OVERHEAD_SECRET_NAME, "")
         result, delivered = process(

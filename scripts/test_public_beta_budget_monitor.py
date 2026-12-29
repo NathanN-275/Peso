@@ -231,7 +231,7 @@ class MonitorTests(unittest.TestCase):
                 settings = {
                     "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "production-fixture",
                     "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "staging-fixture",
-                    "PESO_BUDGET_EMAIL_ADDRESS": "operator@example.invalid",
+                    "PESO_BUDGET_EMAIL_ADDRESS": "operator+alerts@example.invalid",
                     "PESO_BUDGET_GMAIL_APP_PASSWORD": "fixture-password",
                     "PESO_RENDER_BILLING_JSON": entry("1.00", "2.00"),
                     "PESO_SUPABASE_BILLING_JSON": entry("1.00", "2.00"),
@@ -575,6 +575,45 @@ class MonitorTests(unittest.TestCase):
         }), patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc):
             self.assertEqual(main(), 1)
         self.assertEqual([name for name, _ in rpc.calls], ["disable_video_upload_admission"])
+
+    def test_unusable_sender_config_stops_even_below_first_alert(self):
+        # No milestone is due: validate local configuration before reporting a
+        # healthy measurement, not only when SMTP eventually needs the sender.
+        for environment in ("staging", "production"):
+            for address, password in (
+                ("operator@@example.invalid", "fixture-password"),
+                ("operator@", "fixture-password"),
+                ("operator+alerts@example.invalid", "   "),
+            ):
+                with self.subTest(environment=environment, address=address):
+                    rpc = FakeRpc()
+                    settings = {
+                        "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "production-fixture",
+                        "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "staging-fixture",
+                        "PESO_BUDGET_EMAIL_ADDRESS": address,
+                        "PESO_BUDGET_GMAIL_APP_PASSWORD": password,
+                        "PESO_RENDER_BILLING_JSON": entry("1.00", "2.00"),
+                        "PESO_SUPABASE_BILLING_JSON": entry("1.00", "2.00"),
+                        "PESO_NETLIFY_BILLING_JSON": entry("1.00", "2.00"),
+                    }
+                    out, err = StringIO(), StringIO()
+                    with (
+                        patch.dict(os.environ, settings, clear=True),
+                        patch("run_public_beta_budget_monitor.SupabaseBudgetRpc", return_value=rpc) as rpc_cls,
+                        patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp,
+                        patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                        redirect_stdout(out), redirect_stderr(err),
+                    ):
+                        mock_dt.now.return_value = NOW
+                        mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                        self.assertEqual(main(["--environment", environment]), 1)
+                    rpc_cls.assert_called_once_with(f"{environment}-fixture", environment=environment)
+                    self.assertEqual(rpc.calls, [("disable_video_upload_admission", {})])
+                    smtp.assert_not_called()
+                    self.assertNotIn("measured", out.getvalue())
+                    self.assertIn("Budget monitor failed", err.getvalue())
+                    self.assertNotIn(address, err.getvalue())
+                    self.assertNotIn("fixture-password", err.getvalue())
 
     def test_overhead_costs_trigger_stop_and_reject_bad_items(self):
         rpc = FakeRpc()
