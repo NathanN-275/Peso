@@ -154,6 +154,13 @@ class MonitorTests(unittest.TestCase):
             ["--check-email-delivery", "--environment=staging"],
             ["--dry-run", "--dry-run"],
             ["--check-email-delivery", "--check-email-delivery"],
+            ["--check-freshness-dry-run", "--check-freshness-dry-run"],
+            ["--check-freshness-dry-run", "--check-freshness"],
+            ["--check-freshness", "--check-freshness-dry-run"],
+            ["--check-freshness-dry-run", "--dry-run"],
+            ["--check-freshness-dry-run", "--check-email-delivery"],
+            ["--check-freshness-dry"],
+            ["--check-freshness-dry-run=true"],
             ["--environment", "production", "--environment", "staging"],
             ["--environment=production", "--environment=staging"],
             ["--environment", "staging", "--environment=staging"],
@@ -731,6 +738,63 @@ class MonitorTests(unittest.TestCase):
                     smtp.assert_not_called()
                     self.assertEqual(json.loads(out.getvalue()), report)
                     self.assertEqual(err.getvalue(), "")
+
+    def test_freshness_dry_run_reads_only_heartbeat_and_never_calls_services(self):
+        cases = (
+            ((NOW - timedelta(hours=2)).isoformat(), True, 7200),
+            ((NOW - timedelta(hours=2, seconds=1)).isoformat(), False, 7201),
+            ((NOW + timedelta(seconds=30)).isoformat(), True, -30),
+            ((NOW + timedelta(seconds=31)).isoformat(), False, -31),
+            ("", False, None),
+            (None, False, None),
+            ("private-invalid-heartbeat-canary", False, None),
+            (NOW.replace(tzinfo=None).isoformat(), False, None),
+        )
+        for environment in ("production", "staging"):
+            for heartbeat, fresh, age in cases:
+                with self.subTest(environment=environment, heartbeat=heartbeat):
+                    out, err = StringIO(), StringIO()
+                    settings = {
+                        "PESO_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "production-key-canary",
+                        "PESO_STAGING_BUDGET_SUPABASE_SERVICE_ROLE_KEY": "staging-key-canary",
+                        "PESO_BUDGET_GMAIL_APP_PASSWORD": "gmail-password-canary",
+                    }
+
+                    if heartbeat is not None:
+                        settings["PESO_BUDGET_LAST_RUN_AT"] = heartbeat
+
+                    def read_heartbeat(name, default):
+                        self.assertEqual(name, "PESO_BUDGET_LAST_RUN_AT")
+                        return settings.get(name, default)
+
+                    with (
+                        patch.dict(os.environ, settings, clear=True),
+                        patch("run_public_beta_budget_monitor.os.getenv", side_effect=read_heartbeat) as getenv,
+                        patch("run_public_beta_budget_monitor.SupabaseBudgetRpc") as rpc,
+                        patch("run_public_beta_budget_monitor.datetime") as mock_dt,
+                        patch("run_public_beta_budget_monitor.smtplib.SMTP_SSL") as smtp,
+                        redirect_stdout(out),
+                        redirect_stderr(err),
+                    ):
+                        mock_dt.now.return_value = NOW
+                        mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+                        result = main(["--environment", environment, "--check-freshness-dry-run"])
+                    self.assertEqual(result, 0 if fresh else 1)
+                    getenv.assert_called_once_with("PESO_BUDGET_LAST_RUN_AT", "")
+                    rpc.assert_not_called()
+                    smtp.assert_not_called()
+                    self.assertEqual(json.loads(out.getvalue()), {
+                        "mode": "check-freshness-dry-run",
+                        "environment": environment,
+                        "fresh": fresh,
+                        "age_seconds": age,
+                        "would_stop": not fresh,
+                        "shutdown_attempted": False,
+                        "shutdown_called": False,
+                        "shutdown_acknowledged": False,
+                    })
+                    self.assertEqual(err.getvalue(), "")
+                    self.assertNotIn("canary", out.getvalue() + err.getvalue())
 
     def test_freshness_missing_target_key_never_falls_back_to_other_environment(self):
         keys = {

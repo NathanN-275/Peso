@@ -44,7 +44,8 @@ SERVICE_KEY_BY_ENVIRONMENT = {
 USAGE = (
     "Usage: python scripts/run_public_beta_budget_monitor.py "
     "[--environment {production,staging}] [--dry-run] | --check-email-delivery | "
-    "[--environment {production,staging}] --check-freshness"
+    "[--environment {production,staging}] --check-freshness | "
+    "[--environment {production,staging}] --check-freshness-dry-run"
 )
 OVERHEAD_SECRET_NAME = "PESO_OVERHEAD_COSTS_JSON"
 LAST_RUN_ENV_NAME = "PESO_BUDGET_LAST_RUN_AT"
@@ -336,7 +337,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
         raise ValueError(USAGE)
     seen_flags: set[str] = set()
     for token in args:
-        if token in ("--dry-run", "--check-email-delivery", "--check-freshness"):
+        if token in ("--dry-run", "--check-email-delivery", "--check-freshness", "--check-freshness-dry-run"):
             flag = token
         elif token == "--environment" or token.startswith("--environment="):
             flag = "--environment"
@@ -354,6 +355,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-email-delivery", action="store_true")
     mode.add_argument("--check-freshness", action="store_true")
+    mode.add_argument("--check-freshness-dry-run", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--environment",
@@ -366,6 +368,8 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
             raise ValueError(USAGE)
         return ("check-email-delivery", "production")
     environment = parsed.environment or "production"
+    if parsed.check_freshness_dry_run:
+        return ("check-freshness-dry-run", environment)
     if parsed.check_freshness:
         return ("check-freshness", environment)
     if parsed.dry_run:
@@ -373,7 +377,8 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, str]:
     return ("live", environment)
 
 
-def _check_freshness(environment: str, last_run_raw: str, *, now: datetime | None = None) -> int:
+def _check_freshness(environment: str, last_run_raw: str, *, dry_run: bool = False,
+                     now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     parsed_last_run: datetime | None = None
     if last_run_raw and last_run_raw.strip():
@@ -382,6 +387,19 @@ def _check_freshness(environment: str, last_run_raw: str, *, now: datetime | Non
         except ValueError:
             parsed_last_run = None
     fresh, age = check_monitor_freshness(parsed_last_run, now=now)
+    if dry_run:
+        # Evaluate the same supplied heartbeat without acquiring any credentials.
+        print(json.dumps({
+            "mode": "check-freshness-dry-run",
+            "environment": environment,
+            "fresh": fresh,
+            "age_seconds": int(age) if age is not None else None,
+            "would_stop": not fresh,
+            "shutdown_attempted": False,
+            "shutdown_called": False,
+            "shutdown_acknowledged": False,
+        }))
+        return 0 if fresh else 1
     if fresh:
         print(json.dumps({"mode": "check-freshness", "environment": environment, "fresh": True, "age_seconds": int(age or 0)}))
         return 0
@@ -423,8 +441,9 @@ def main(argv: Sequence[str] = ()) -> int:
         entries = {provider: os.getenv(name, "") for provider, name in SECRET_NAMES.items()}
         overhead_raw = os.getenv(OVERHEAD_SECRET_NAME, "")
         return _dry_run(entries, overhead_raw=overhead_raw)
-    if mode == "check-freshness":
-        return _check_freshness(environment, os.getenv(LAST_RUN_ENV_NAME, ""))
+    if mode in ("check-freshness", "check-freshness-dry-run"):
+        return _check_freshness(environment, os.getenv(LAST_RUN_ENV_NAME, ""),
+                                dry_run=mode == "check-freshness-dry-run")
     address = os.getenv("PESO_BUDGET_EMAIL_ADDRESS", "")
     password = os.getenv("PESO_BUDGET_GMAIL_APP_PASSWORD", "")
     if mode == "check-email-delivery":

@@ -204,6 +204,25 @@ key. A missing key means the monitor cannot stop uploads. Live staging runs
 can disable staging uploads, write alert records and send real email through
 the same Gmail settings. Staging alert subjects begin with `[STAGING]`.
 
+### Offline scheduler-freshness rehearsal
+
+The standalone `--check-freshness-dry-run` option evaluates only the provided
+`PESO_BUDGET_LAST_RUN_AT` timestamp using the existing freshness boundary. For
+example, an empty synthetic heartbeat must predict a stop (exit 1):
+
+```sh
+PESO_BUDGET_LAST_RUN_AT= python3 -B scripts/run_public_beta_budget_monitor.py --environment staging --check-freshness-dry-run
+```
+
+A fresh timestamp exits 0; an invalid, missing, stale or excessively future
+timestamp exits 1. The JSON reports `would_stop` but never reads service keys,
+sends an email, calls a provider or changes intake, even if credentials happen
+to be configured. It is a diagnostic of caller-supplied data, not proof of a
+completed scheduler run or an observed intake shutdown. Do not install a
+scheduler or substitute a fabricated timestamp for trusted heartbeat evidence.
+The credentialed `--check-freshness` mode is distinct and remains separately
+gated; this dry-run option does not provide a durable admission permit.
+
 ## Accepted-work cost and rollback rehearsal | review only
 
 [Render's build-pipeline spend limit](https://render.com/docs/build-pipeline#setting-a-spend-limit)
