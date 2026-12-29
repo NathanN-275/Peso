@@ -85,3 +85,9 @@ test('malformed or unknown 2xx results never claim a verified lock', () => {
   assert.match(ACCOUNT_DELETION_UNCONFIRMED, /couldn't confirm the deletion outcome/);
   assert.match(ACCOUNT_DELETION_UNCONFIRMED, /may already be locked/);
 });
+
+test('signed-out web help is a neutral static link with no account or status payload', () => {
+  const login = webApp.slice(webApp.indexOf('function LoginScreen()'), webApp.indexOf('function SignupScreen()'));
+  assert.match(login, /<WebPressable accessibilityRole="link" href="mailto:support@usepeso\.com">\s*<Text style=\{styles\.inlineLink\}>Need help with an account deletion request\?<\/Text>\s*<\/WebPressable>\s*<\/AuthLayout>/);
+  assert.equal([...login.matchAll(/mailto:/g)].length, 1);
+});

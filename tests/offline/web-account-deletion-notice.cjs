@@ -12,6 +12,8 @@ const auth = 'https://fixture.invalid';
 const api = 'https://api.fixture.invalid';
 const note = /Storage cleanup has not yet been verified/;
 const unsupported = /couldn't confirm the deletion outcome/;
+const helpName = 'Need help with an account deletion request?';
+const helpHref = 'mailto:support@usepeso.com';
 assert.ok(fs.existsSync(path.join(root, 'index.html')), 'Export the synthetic Web App first');
 
 function createAccount(id, sessionId, email) {
@@ -53,6 +55,29 @@ async function run(browser, width, scenario) {
     await page.getByRole('button', { name: 'Open Settings' }).click();
     await page.waitForURL(app + '/app/settings');
   };
+  const helpLink = page => page.getByRole('link', { name: helpName, exact: true });
+  const assertHelpActivation = async page => {
+    const help = helpLink(page);
+    // Capture only the native anchor's intent. Never launch a mail client.
+    await help.evaluate(link => {
+      if (!(link instanceof HTMLAnchorElement)) throw new Error('Help is not a native link');
+      window.__pesoSyntheticHelpIntents = [];
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        window.__pesoSyntheticHelpIntents.push({ href: link.getAttribute('href'), detail: event.detail });
+      }, { capture: true });
+    });
+    await page.getByRole('link', { name: 'Create an account', exact: true }).focus();
+    const tabKey = browser.browserType().name() === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+    await page.keyboard.press(tabKey);
+    await expect(help).toBeFocused();
+    await page.keyboard.press('Enter');
+    await help.click();
+    assert.deepEqual(await page.evaluate(() => window.__pesoSyntheticHelpIntents),
+      [{ href: helpHref, detail: 0 }, { href: helpHref, detail: 1 }]);
+    await expect(page).toHaveURL(app + '/app/login');
+  };
   const assertSafeLogin = async (page, noticeExpected = false) => {
     await expect(page).toHaveURL(app + '/app/login');
     await expect(page.getByRole('heading', { name: 'Sign in to Peso' })).toBeVisible();
@@ -60,6 +85,9 @@ async function run(browser, width, scenario) {
     await expect(page.getByText(unsupported)).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Email' })).toHaveValue('');
     await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
+    await expect(helpLink(page)).toHaveCount(1);
+    await expect(helpLink(page)).toBeVisible();
+    await expect(helpLink(page)).toHaveAttribute('href', helpHref);
     // No identity or status evidence is encoded into a persistent handoff.
     const privateMarkers = [A.email, A.user.id, A.access_token, A.refresh_token,
       'Storage cleanup has not yet been verified', 'Profile and sign-in removal were reported'];
@@ -132,7 +160,9 @@ async function run(browser, width, scenario) {
     page.setDefaultTimeout(10000);
     await page.goto(app + '/app/login');
     await assertSafeLogin(page);
+    await assertHelpActivation(page);
     assert.deepEqual([logins.length, logouts.length, deletes.length], [0, 0, 0]);
+    assert.deepEqual(unexpected, []);
 
     await login(page, A);
     await settings(page);
