@@ -13,6 +13,12 @@ def measured(now=NOW, *, budget_cents=800):
                           for source in sorted(REQUIRED)), now, True)
 
 
+def measured_projection(projected, now):
+    evidence = measured(now)
+    first, *rest = evidence.bills
+    return replace(evidence, bills=(replace(first, forecast_cents=projected - sum(b.forecast_cents for b in rest)), *rest))
+
+
 class BudgetPermitTest(unittest.TestCase):
     def setUp(self):
         self.closed = Gate(NOW + timedelta(days=3), reserve_cents=200)
@@ -75,13 +81,41 @@ class BudgetPermitTest(unittest.TestCase):
         self.assertEqual(result, self.closed)
         self.assertEqual(code, "invalid_open")
 
-    def test_exact_cap_and_forecast_reserve_boundary_stop(self):
-        for forecast in (960, 1_000, 1_500):
-            with self.subTest(forecast=forecast):
-                gate, code = self.renew(measured(NOW + MIN, budget_cents=forecast))
-                self.assertEqual(code, "stopped_invalid_evidence")
-                self.assertFalse(admit(gate, NOW + 10 * MIN))
-        self.assertEqual(self.renew(measured(NOW + MIN, budget_cents=959))[1], "renewed")
+    def test_projected_stop_independent_of_reserve(self):
+        # With the fixture's $2 reserve, all three totals plus reserve are below $50.
+        for projected, allowed in ((4_499, True), (4_500, False), (4_501, False)):
+            with self.subTest(projected=projected):
+                now = NOW + MIN
+                evidence = measured_projection(projected, now)
+                opened, code = transition(self.closed, evidence, now, 0, owner_open=True)
+                self.assertEqual(code, "opened" if allowed else "invalid_open")
+                self.assertEqual(admit(opened, now), allowed)
+                if not allowed:
+                    self.assertEqual(opened, self.closed)
+                renewed, code = self.renew(evidence, now=now)
+                self.assertEqual(code, "renewed" if allowed else "stopped_invalid_evidence")
+                self.assertEqual(admit(renewed, now), allowed)
+                if not allowed:
+                    self.assertEqual(renewed.generation, self.open.generation + 1)
+                    self.assertEqual(transition(renewed, measured(now), now, renewed.generation)[1],
+                                     "owner_open_required")
+
+    def test_exact_reserve_cap_below_projected_stop(self):
+        # A synthetic $6 reserve makes $43.99/$44.00/$44.01 project to
+        # $49.99/$50.00/$50.01 with reserve; all are below the $45 stop.
+        closed = replace(self.closed, reserve_cents=600)
+        active, code = transition(closed, measured(), NOW, 0, owner_open=True)
+        self.assertEqual(code, "opened")
+        for projected, allowed in ((4_399, True), (4_400, False), (4_401, False)):
+            with self.subTest(projected=projected):
+                now = NOW + MIN
+                evidence = measured_projection(projected, now)
+                opened, code = transition(closed, evidence, now, 0, owner_open=True)
+                self.assertEqual(code, "opened" if allowed else "invalid_open")
+                self.assertEqual(admit(opened, now), allowed)
+                renewed, code = self.renew(evidence, now=now, gate=active)
+                self.assertEqual(code, "renewed" if allowed else "stopped_invalid_evidence")
+                self.assertEqual(admit(renewed, now), allowed)
 
     def test_malformed_costs_and_missing_reserve_cannot_open(self):
         fresh = measured()
