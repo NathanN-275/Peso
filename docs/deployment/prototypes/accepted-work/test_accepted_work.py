@@ -211,6 +211,13 @@ class AcceptanceTest(unittest.TestCase):
                                              checks_verified=True))
         self.assertFalse(aw.can_read_archive(completed, key, "archive-job", "other-artifact", 6, checks_verified=True))
         self.assertFalse(aw.can_read_archive(completed, key, "other-job", "artifact", 6, checks_verified=True))
+        for changes in ({"artifact_id": None}, {"artifact_until": None}, {"artifact_until": 5},
+                        {"artifact_until": True}, {"settled_at": None}, {"settled_at": 6},
+                        {"phase": "queued"}):
+            with self.subTest(completed=changes):
+                malformed = replace(completed, records=(replace(completed.records[0], **changes),))
+                self.assertFalse(aw.can_read_archive(malformed, key, "archive-job", "artifact", 6,
+                                                     checks_verified=True))
 
     def test_total_campaign_cap_is_not_refilled_by_completion_or_reopen(self):
         state = open_ledger(max_acceptances=2)
@@ -351,6 +358,71 @@ class AcceptanceTest(unittest.TestCase):
         _, code = aw.claim_attempt(state, key, "job", worker_id="worker", attempt=1, now=4,
                                    checks_verified=True, members=members)
         self.assertEqual(code, "claimed")
+
+    def test_malformed_stored_bounds_and_phase_never_expand_accepted_work(self):
+        state = open_ledger()
+        key = Key("alice", "reservation", state.generation)
+        reserved, _ = accept_work(state, key, "upload", 2, checks_verified=True, permit_verified=True)
+        broken_reservation = replace(reserved, records=(replace(reserved.records[0], reservation_until=None),))
+        self.assertFalse(aw.may_continue_reservation(broken_reservation, key, 3, checks_verified=True))
+        self.assertEqual(aw.verify_upload(broken_reservation, key, "video", 200, 3, checks_verified=True),
+                         (broken_reservation, "denied"))
+        verified, _ = aw.verify_upload(reserved, key, "video", 200, 3, checks_verified=True)
+        for changes in ({"source_until": None}, {"source_until": True}, {"phase": "unknown"},
+                        {"reservation_until": 100}, {"video_id": None}, {"attempts": 1},
+                        {"job_id": "uncommitted-job"}, {"max_attempts": 3}):
+            with self.subTest(verified=changes):
+                malformed = replace(verified, records=(replace(verified.records[0], **changes),))
+                self.assertEqual(aw.queue_initial(malformed, key, "video", "job", 4, checks_verified=True,
+                                                  capacity_available=True), (malformed, "denied"))
+        queued, _ = aw.queue_initial(verified, key, "video", "job", 4, checks_verified=True,
+                                     capacity_available=True)
+        job = dict(key=key, job_id="job", video_id="video", checks_verified=True)
+        for changes in ({"max_attempts": 3}, {"max_attempts": True}, {"attempt_seconds": 21},
+                        {"tail_until": 103}, {"accepted_at": True}, {"phase": "verified"},
+                        {"lease_owner": "uncommitted-worker"}, {"lease_until": 20},
+                        {"artifact_id": "uncommitted-artifact"}, {"attempts": -1}):
+            with self.subTest(queued=changes):
+                malformed = replace(queued, records=(replace(queued.records[0], **changes),))
+                self.assertEqual(aw.claim_attempt(malformed, **job, worker_id="worker", attempt=1, now=5),
+                                 (malformed, "denied"))
+        extended_tail = replace(queued, records=(replace(queued.records[0], tail_until=201),))
+        self.assertEqual(aw.claim_attempt(extended_tail, **job, worker_id="worker", attempt=1, now=110),
+                         (extended_tail, "denied"))
+        bool_attempts = replace(queued, records=(replace(queued.records[0], attempts=True),))
+        self.assertEqual(aw.claim_attempt(bool_attempts, **job, worker_id="worker", attempt=2, now=5),
+                         (bool_attempts, "denied"))
+        running, _ = aw.claim_attempt(queued, **job, worker_id="worker", attempt=1, now=5)
+        for changes in ({"lease_until": 26}, {"lease_owner": None}, {"lease_until": None},
+                        {"lease_started_at": None}, {"lease_started_at": 7},
+                        {"source_until": None}, {"attempts": 0}, {"max_attempts": 3}):
+            with self.subTest(running=changes):
+                malformed = replace(running, records=(replace(running.records[0], **changes),))
+                self.assertEqual(aw.settle_attempt(malformed, **job, worker_id="worker", attempt=1, now=6,
+                                                   outcome="completed"), (malformed, "denied"))
+
+    def test_immutable_analysis_identity_cannot_switch_video_or_owner(self):
+        opened = open_ledger()
+        key = Key("alice", "archive-1", opened.generation)
+        state, code = accept_work(opened, key, "archive", 2, checks_verified=True, permit_verified=True,
+                                  source_until=200, members=(("video-a", "analysis-a"),), job_id="job-1")
+        self.assertEqual(code, "accepted")
+        for owner, video in (("bob", "video-b"), ("alice", "video-b"), ("bob", "video-a")):
+            with self.subTest(owner=owner, video=video):
+                result, code = accept_work(state, Key(owner, "archive-2", state.generation), "archive", 3,
+                                           checks_verified=True, permit_verified=True, source_until=200,
+                                           members=((video, "analysis-a"),), job_id="job-2")
+                self.assertEqual((result, code), (state, "denied"))
+        # An independently eligible new archive may contain the same exact member.
+        repeated, code = accept_work(state, Key("alice", "archive-2", state.generation), "archive", 3,
+                                     checks_verified=True, permit_verified=True, source_until=200,
+                                     members=(("video-a", "analysis-a"),), job_id="job-2")
+        self.assertEqual(code, "accepted")
+        malformed = replace(repeated, records=(repeated.records[0], replace(repeated.records[1],
+                            members=(("video-b", "analysis-a"),))))
+        self.assertEqual(aw.claim_attempt(malformed, key, "job-1", worker_id="worker", attempt=1, now=4,
+                                         checks_verified=True, members=(("video-a", "analysis-a"),)),
+                         (malformed, "denied"))
 
 
 if __name__ == "__main__":

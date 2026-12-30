@@ -47,8 +47,9 @@ preparation from the initial obligation. Both require current open intake,
 a fresh independently verified budget permit and appropriate ordinary
 admission/eligibility checks. An archive accepted before closure retains its
 exact owner, job, member video IDs and analysis IDs (immutable ordered tuple);
-its payload cannot be substituted. An existing archive download is not new
-archive generation. The existing published artifact must match the owner,
+its payload cannot be substituted. An analysis ID already known to the ledger
+cannot be reassigned to another video or owner. An existing archive download
+is not new archive generation. The existing published artifact must match the owner,
 job and artifact ID, remain unexpired and pass normal current access checks.
 Published artifact retention can outlive the compute tail; its read/storage
 costs must be accounted for separately.
@@ -94,8 +95,14 @@ costs must be accounted for separately.
 ## Verification boundary and source mapping
 
 `Key`, `Work` and rows are frozen synthetic records. The model rejects
-ambiguous duplicate identities and mutable archive payloads. Each API-like
-function operates on the latest trusted serialized ledger; flags such as
+ambiguous duplicate/contradictory identities and mutable archive payloads.
+Each ledger operation checks stored phases, configured acceptance bounds,
+exact derived deadlines, attempt counts, lease start/expiry and publication
+shape before authorizing work; malformed state does not create authority.
+These structural controls are not protection against coherently rewritten
+trusted state. Video IDs and analysis IDs are separate namespaces from the
+receipt/job/artifact identifiers. Each API-like function operates on the
+latest trusted serialized ledger; flags such as
 `checks_verified`, `permit_verified`, `owner_authorized` and `prior_stopped`
 stand in for authoritative checks bound to that exact action/identity. They
 cannot be caller-issued proof. Integer time is a synthetic monotone trusted
