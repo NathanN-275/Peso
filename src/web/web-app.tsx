@@ -448,6 +448,9 @@ function LoginScreen() {
           <Text style={styles.inlineLink}>Create an account</Text>
         </AppLink>
       </View>
+      <WebPressable accessibilityRole="link" href="mailto:support@usepeso.com">
+        <Text style={styles.inlineLink}>Need help with an account deletion request?</Text>
+      </WebPressable>
     </AuthLayout>
   );
 }
