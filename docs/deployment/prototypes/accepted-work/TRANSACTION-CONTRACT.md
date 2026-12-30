@@ -80,21 +80,30 @@ The existing reserve path locks active owner then
 `peso:upload-capacity`; the existing stop takes that same advisory transaction
 lock and updates only the gate. Analysis admission takes
 `peso:analysis-admission`, video row, owner `NOWAIT`, then active job checks.
+The enqueue path subsequently updates `upload_reservations`; its reservation
+row, FK and trigger lock dependencies must be included, not assumed locked
+by the preceding video row.
 Archive planning locks active owner, selected videos (sorted IDs) and job
 `NOWAIT`; media write paths also contend on upload capacity. Owner deletion
 has owner-first fencing, and child-first operations must fail fast rather
 than wait on it. Preserve that property.
 
 Candidate test design: reuse `peso:upload-capacity` as the common
-new-acceptance/stop lock, after existing necessary owner/video/job/concurrency
-locks. A stop/renew must not grab resource locks while holding the common
-lock; no new blocking resource lock after acquiring it. Recheck exact gate,
-owner, snapshot, capacity, evidence and wall-clock deadlines just before
-commit. If existing triggers/foreign keys/other paths introduce an inverse
-wait, the lock graph needs redesign before implementation. Do not hold a DB
+new-acceptance/stop lock, after existing necessary owner/video/job/reservation
+and concurrency locks. Prelock or fail fast on the exact reservation row
+before acquiring the common lock where enqueue/finalization updates it;
+recheck its binding, state and deadlines after waits. A stop/renew must not
+grab resource locks while holding the common lock. No new blocking child,
+reservation, FK or trigger lock after acquiring it. For new acceptance,
+recheck exact gate, owner, snapshot, capacity, evidence and wall-clock
+deadlines just before commit. If existing triggers/foreign keys/other paths
+introduce an inverse wait, the lock graph needs redesign before implementation. Do not hold a DB
 transaction over upload/analysis/SMTP/storage I/O. Do not make completion,
 owner deletion or positive cleanup depend on a current permit; their own
-resource/attempt fences remain mandatory.
+resource/attempt fences remain mandatory. An older acceptance generation
+remains valid for its exact prior committed obligation after stop, owner
+reopen or permit expiry. A mismatch is against the immutable receipt/job/
+attempt generation, not merely the newer current gate generation.
 
 ## Lost responses and dispatch authority
 
@@ -159,12 +168,12 @@ classified containment/receipt outcomes, not a real Storage or worker.
 | T02 stop wins | B holds common lock; A attempts new upload/optional analysis/optional archive. B commits stop. | A rereads closed/current generation; zero new receipt, job or count. Finalization with no prior receipt cannot mint work. |
 | T03 rollback | A prepares gate/count/reservation or optional job then rolls back; B closes or admits under same lock. | No partial receipt/count/row remains from A. If gate stays open, same logical identity can be retried only after known rollback. |
 | T04 shared campaign cap | Final remaining lifetime allowance, competing upload and optional job; finish/delete/expire a prior job and stop/reopen. | At most one additional acceptance across kinds, even across replicas; no allowance refill. Existing queue/storage limits remain independent; no deadlock. |
-| T05 time under wait | B starts before permit, evidence, reserve or source expiry and waits for A's lock until after deadline. | No stale transaction-start `now()` admission/publication. Exact cutoff, UTC month/campaign expiry and shorter evidence bound close. |
+| T05 time under wait | New admission B starts before permit/evidence/reserve expiry and waits for A's lock until after deadline; separately an accepted operation waits beyond its own source/attempt/tail deadline. | No stale transaction-start `now()` admission/publication. Exact cutoff, UTC month/campaign expiry and shorter evidence bound close new admission; accepted work is checked against its own bounds, not the expired new-intake permit. |
 | T06 stale renewal | Older generation or run/revision heartbeat arrives after owner close/open; newer valid costly evidence vetoes, then lower/replayed input arrives. | Stale generation is no mutation; no auto reopen or replay extension, costly high-water retained, no unsupported downward reset. |
-| T07 owner/deletion fence | Owner-first deletion holds owner lock while child/admission attempts, and reverse order. | Bounded busy/fail-closed or consistent serialization; stale/owner-revoked work cannot publish, cleanup remains independently authorized. No new inverse waits. |
+| T07 owner/deletion fence | Owner-first deletion holds owner lock while child/admission attempts, and reverse order; competing reservation finalization holds the reservation row while an enqueue/new optional acceptance or stop waits for the common lock. Exercise inverse ordering and FK/trigger dependencies. | Bounded busy/fail-closed or consistent serialization; reservation lock precondition and post-wait recheck hold, no blocking child lock while owning the common lock. Stale/owner-revoked work cannot publish; cleanup remains independently authorized. No new inverse waits. |
 | T08 verified binding | Accepted reservation before stop; duplicate finalization/lost ACK; new reservation after stop; source expired or validation lease stale. | Exactly one owner/video binding; verified receipt remains eligible only within accepted tail/current source rights. Signed reservation expiry does not reauthorize transfer or revoke already verified video. |
-| T09 initial consumption | Enqueue queue-full or known rollback, then valid first enqueue; duplicate/lost ACK, terminal/exhausted job and new job ID. | Failure leaves entitlement, success atomically binds one job, exact duplicate status only. Old entitlement cannot requeue terminal job; new optional work needs current permit. |
-| T10 claim/renew guard | Two workers race same job; lost claim ACK; attempted duplicate claim, late renewal at/after accepted tail. | One attempt increment and exact current worker; no uncertain dispatch; renewal never exceeds attempt/source/tail. Stale worker/identity/generation cannot publish. |
+| T09 initial consumption | Competing verification/finalization/reservation-row update, optional acceptance and stop; enqueue queue-full or known rollback, then first initial enqueue from a committed old-generation entitlement after stop, generation advance/reopen, or new-intake permit expiry. Duplicate/lost ACK, wrong bound generation, terminal/exhausted job and new job ID. | No blocking reservation/FK/child lock after common lock; failure leaves entitlement. Within original source/tail/owner checks, first initial enqueue atomically binds one job without a new permit or count; exact duplicate status only. Wrong receipt generation denies; old entitlement cannot requeue terminal job; optional work needs current permit. |
+| T10 claim/renew guard | Two workers race same job; lost claim ACK, duplicate claim; positive claim/renew/publication of exact prior accepted job after stop, current gate generation advance or new-intake permit expiry; late renewal/publication at/after accepted tail and mismatched bound receipt/attempt generation. | One attempt increment and exact current worker; no uncertain dispatch; valid accepted attempt within source/lease/tail may finish without new permit/count. Renewal never exceeds original attempt/source/tail. Mismatched worker/identity/receipt/attempt generation cannot publish; older accepted generation alone is not stale. |
 | T11 recovery | Expire lease but containment unknown; then prove exact prior attempt stopped, with attempt or tail exhaustion variants. | No retry from expiry alone, one next same-job attempt if bounded, none after cap/deadline. Expired old attempt cannot publish/reclaim its former lease. |
 | T12 result crash | A commits exact attempt publication but loses completion ACK or dies before job settlement; storage write response uncertain; repeat with publication rollback. | Reconcile known exact committed result without recompute; unknown effect stays charged/pending; no latest-result shortcut; known rollback still subject to existing bounded attempt/tail. |
 | T13 archive identity | Accept frozen members; owner/analysis/video revision changes during wait or generation; simulate lost publish ACK and expired/missing artifact. | No member substitution or new optional work. Exact published current owner artifact can be read, wrong/expired/revoked denied. Preserve already published bytes on uncertain readback; cleanup by existing settlement rules. |
