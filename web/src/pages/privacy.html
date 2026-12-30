@@ -1,28 +1,27 @@
   <div class="page-shell legal-shell">
     {{HEADER}}
     <main id="main-content" class="legal-page">
-      <p class="eyebrow">Last updated August 4, 2026</p>
+      <p class="eyebrow">Last updated December 27, 2026</p>
       <h1>Privacy Policy</h1>
       <p>{{BETA_AVAILABILITY}}</p>
       <div class="legal-notice" role="note">
         <strong>Beta draft for professional review.</strong>
-        <p>This page is product copy for the private prototype and is not approved legal advice or launch-ready policy.</p>
+        <p>This page reflects current beta implementation details for pre-launch review and is not approved legal advice or final counsel-reviewed policy.</p>
       </div>
       <p>
         Peso is being prepared as a limited, free web beta with open signup
-        through US IP addresses. IP location does not establish residency. This draft explains the intended
-        data handling so testers can evaluate the experience before launch.
+        through US IP addresses. IP location does not establish residency. Signed-in users can upload side-view squat videos while traveling abroad.
       </p>
-      <h2>Information the beta expects to use</h2>
-      <p>Account details such as email address and verification status; profile and optional workout details; squat videos and analysis results; security and reliability logs; and product analytics only after explicit consent.</p>
-      <h2>How information is intended to be used</h2>
-      <p>To check whether the signup IP is in the US, authenticate accounts, receive and analyze squat videos, display and save results, enforce beta capacity, protect the service, diagnose failures, and improve the experience with opt-in feedback.</p>
-      <h2>Video and analysis data</h2>
-      <p>Video uploads are intended to remain private to the account owner. The planned beta policy removes unsaved videos, analysis results, and history entries after 3 days from upload registration. Saved videos and results remain until you delete them. Videos will not be copied or retained for model training. Verification of deletion, the processor list, and legal review remain launch requirements.</p>
-      <h2>Optional analytics</h2>
-      <p>Peso intends to collect only a short list of product events after consent. Video names, URLs, frames, coaching results, and other video-derived data will not be sent to analytics. Session replay will remain disabled.</p>
-      <h2>Your choices</h2>
-      <p>You can decline optional analytics, discard an unsaved result, and request account or Saved Lift deletion through the support process that will be published before launch.</p>
+      <h2>Information the beta uses</h2>
+      <p>Account details such as email address and verification status; profile and optional workout details; side-view squat videos and analysis results; security, access, and reliability logs; and IP-country admission checks at signup. No third-party product analytics SDK or session replay is active in the web beta.</p>
+      <h2>How information is used</h2>
+      <p>To check whether the signup IP is in the US, authenticate accounts, receive and analyze side-view squat videos, display and save results, enforce beta capacity and cost limits, protect the service, and diagnose failures.</p>
+      <h2>Service providers (subprocessors)</h2>
+      <p>The web beta relies on <strong>Supabase</strong> (authentication, PostgreSQL database, and private video/media storage), <strong>Render</strong> (backend API and analysis worker), <strong>Netlify</strong> (web frontend hosting), <strong>Cloudflare Turnstile</strong> (bot protection on signup, login, and password reset), and <strong>Resend</strong> (transactional authentication emails). Operational budget alerts use Gmail SMTP without sending user video content. IP-country signup checks run against a locally imported snapshot derived from <a href="https://db-ip.com">DB-IP IP to Country Lite</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted to US ranges). IP geolocation is best-effort and may misclassify VPNs, proxies, or mobile networks.</p>
+      <h2>Video and analysis retention</h2>
+      <p>Video uploads remain private to the account owner. Unsaved videos, analysis results, and history entries are scheduled for removal 72 hours after upload registration. Abandoned or unverified upload reservations are cleaned up after 24 hours, and generated Saved Lift export ZIP archives expire after 6 hours. Saved videos and results remain until you delete them. Videos are not copied or retained for model training.</p>
+      <h2>Your choices and account deletion</h2>
+      <p>You can discard an unsaved result, delete Saved Lifts, or request account deletion from Web Settings by typing DELETE to confirm. Account deletion immediately locks access and initiates removal of your database records, authentication record, and stored files. If any underlying storage file cannot be verified as removed immediately (for example after a provider timeout or interruption), your account remains permanently locked and queued for operator-tracked reconciliation (<code>pending_orphan_reconciliation</code>). Physical erasure of provider backups and any queued orphan objects follows provider retention windows and ticketed reconciliation.</p>
       <h2>Contact</h2>
       <p>Email <a href="mailto:support@usepeso.com">support@usepeso.com</a> for support, privacy or terms questions, or account and Saved Lift deletion requests.</p>
     </main>
