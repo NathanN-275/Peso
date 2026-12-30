@@ -112,7 +112,13 @@ class SavedLiftExportService:
         published = read_published_archive(self.archive_storage.client, user_id=user_id,
                                            job_id=str(job["id"]), storage_path=archive_path)
         require_cached_export_object(self.archive_storage, published)
-        if not self.settings.private_media_enabled:
+        # Publication and object metadata readback can consume the remaining
+        # archive lifetime. Recheck before returning completed or signing.
+        remaining_seconds = int((expires_at - datetime.now(timezone.utc)).total_seconds()) if expires_at else 0
+        if remaining_seconds <= 0:
+          self._expire_job(job)
+          job = {**job, "status": "expired", "archive_path": None}
+        elif not self.settings.private_media_enabled:
           download_expires_in = min(self.settings.signed_url_ttl_seconds, remaining_seconds)
           download_url = self.archive_storage.create_signed_url(
             archive_path,
