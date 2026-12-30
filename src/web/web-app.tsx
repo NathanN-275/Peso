@@ -1425,13 +1425,31 @@ function PrivateArchiveDownload({ jobId, accessToken }: { jobId: string; accessT
   );
 }
 
+// Browser storage is only a convenience for Saved Lift view and export
+// restoration. A blocked accessor or write must not alter server acknowledgement.
+function readSavedLiftStorage(key: string): string | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedLiftStorage(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(key, value);
+  } catch {
+    // Keep the current view or acknowledged job in component state.
+  }
+}
+
 function SavedLiftsScreen() {
   const navigate = useNavigate();
   const { session, user } = useAuth();
   const { lifts, loading, error, refreshAfterDeletion } = useSavedLiftLibrary();
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState<SavedLiftView>(() => normalizeSavedLiftView(
-    typeof window === 'undefined' ? null : window.localStorage.getItem('peso.saved-lifts.view')
+    readSavedLiftStorage('peso.saved-lifts.view')
   ));
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1455,7 +1473,7 @@ function SavedLiftsScreen() {
   const privateMedia = process.env.EXPO_PUBLIC_PRIVATE_MEDIA_ENABLED === 'true';
 
   useEffect(() => {
-    if (typeof window !== 'undefined') window.localStorage.setItem('peso.saved-lifts.view', view);
+    writeSavedLiftStorage('peso.saved-lifts.view', view);
   }, [view]);
 
   useEffect(() => {
@@ -1464,7 +1482,7 @@ function SavedLiftsScreen() {
 
   useEffect(() => {
     if (!exportStorageKey || typeof window === 'undefined') return;
-    setExportJobId(window.localStorage.getItem(exportStorageKey));
+    setExportJobId(readSavedLiftStorage(exportStorageKey));
   }, [exportStorageKey]);
 
   useEffect(() => {
@@ -1500,9 +1518,7 @@ function SavedLiftsScreen() {
       const job = await createSavedLiftExport(selectedIds, session.access_token);
       setExportJob(job);
       setExportJobId(job.id);
-      if (exportStorageKey && typeof window !== 'undefined') {
-        window.localStorage.setItem(exportStorageKey, job.id);
-      }
+      if (exportStorageKey) writeSavedLiftStorage(exportStorageKey, job.id);
       setSelectedIds([]);
       setSelectionMode(false);
     } catch (exportError) {
