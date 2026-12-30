@@ -15,6 +15,7 @@ import {
   getFreshBackendAccessToken,
   isBackendAuthError,
 } from '../../lib/backendAuth';
+import { getVideoSubmissionFailureMessage } from '../../lib/backendErrorPolicy';
 import {
   cleanupUploadedVideoForAnalysis,
   uploadVideoForAnalysis,
@@ -149,7 +150,7 @@ export function useUploadVideoSession() {
         triggerFailedAfterUpload
           ? isBackendAuthError(error)
             ? backendAuthRecoveryMessage()
-            : 'Upload succeeded, but analysis could not start. The upload was cleaned up; please try again.'
+            : getVideoSubmissionFailureMessage('queue_analysis', message)
           : message.includes('row-level security policy')
           ? `${message}. Apply the latest videos RLS migration to your Supabase project.`
           : message

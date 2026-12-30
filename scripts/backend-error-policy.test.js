@@ -39,7 +39,7 @@ test('preflight failures survive cleanup while queue failures keep the generic m
   assert.equal(getVideoSubmissionFailureMessage('quality_preflight', detail), detail);
   assert.equal(
     getVideoSubmissionFailureMessage('queue_analysis', detail),
-    'Upload succeeded, but analysis could not start. The upload was cleaned up; please try again.'
+    'Video uploaded, but we couldn’t confirm analysis started. File cleanup is not confirmed. Check Home for activity before trying again.'
   );
 });
 
