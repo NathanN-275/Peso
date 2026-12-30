@@ -682,7 +682,7 @@ export default function UploadVideoScreen({
       setErrorMessage(
         isBackendAuthError(error)
           ? backendAuthRecoveryMessage()
-          : 'Analysis could not start. The upload was cleaned up; please try again.'
+          : getVideoSubmissionFailureMessage('queue_analysis', '')
       );
       analysisStartInFlightRef.current = false;
       activeAnalysisRunRef.current = null;
