@@ -94,6 +94,10 @@ costs must be accounted for separately.
 
 ## Verification boundary and source mapping
 
+The inactive [transaction and failure test contract](TRANSACTION-CONTRACT.md)
+records exact future PostgreSQL receipt/lock/crash tests without creating or
+executing a migration or database fixture.
+
 `Key`, `Work` and rows are frozen synthetic records. The model rejects
 ambiguous duplicate/contradictory identities and mutable archive payloads.
 Each ledger operation checks stored phases, configured acceptance bounds,
