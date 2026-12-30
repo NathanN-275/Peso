@@ -1,5 +1,5 @@
 import type { Session } from '@supabase/supabase-js';
-import { supabase, supabaseConfigError } from './supabase';
+import { supabase, supabaseConfigError, waitForAcceptedAuthSession } from './supabase';
 
 const TOKEN_REFRESH_BUFFER_SECONDS = 60;
 
@@ -20,7 +20,13 @@ function formatAuthError(error: { message?: string } | null | undefined) {
   return error?.message ? ` ${error.message}` : '';
 }
 
-export async function getFreshBackendAccessToken() {
+function checkOwner(session: Session | null, expectedUserId?: string) {
+  if (expectedUserId !== undefined && session?.user?.id !== expectedUserId) {
+    throw new Error('Your sign-in session changed. Sign in again and retry the upload.');
+  }
+}
+
+export async function getFreshBackendAccessToken(expectedUserId?: string) {
   if (!supabase) {
     throw new Error(supabaseConfigError ?? 'Supabase is not configured.');
   }
@@ -34,8 +40,10 @@ export async function getFreshBackendAccessToken() {
     throw new Error(`Unable to read the current sign-in session.${formatAuthError(error)}`);
   }
 
-  if (session && !sessionNeedsRefresh(session)) {
-    return session.access_token;
+  const acceptedSession = await waitForAcceptedAuthSession(session);
+  checkOwner(acceptedSession, expectedUserId);
+  if (acceptedSession && !sessionNeedsRefresh(acceptedSession)) {
+    return acceptedSession.access_token;
   }
 
   const {
@@ -47,12 +55,13 @@ export async function getFreshBackendAccessToken() {
     throw new Error(`Unable to refresh the current sign-in session.${formatAuthError(refreshError)}`);
   }
 
-  const nextSession = refreshedSession ?? session;
+  const nextSession = refreshedSession ? await waitForAcceptedAuthSession(refreshedSession) : null;
 
   if (!nextSession?.access_token) {
     throw new Error('You must be logged in to start analysis.');
   }
 
+  checkOwner(nextSession, expectedUserId);
   return nextSession.access_token;
 }
 
@@ -71,5 +80,5 @@ export function isBackendAuthError(error: unknown) {
 }
 
 export function backendAuthRecoveryMessage() {
-  return 'Your sign-in session expired while starting analysis. The upload was cleaned up; sign in again and try again.';
+  return 'Your sign-in session expired or changed. Sign in again and try again.';
 }

@@ -115,7 +115,7 @@ These are action-time observations from authenticated Azure/Supabase CLI and das
 
 ## Current Bicep/ARM resource contract
 
-Repository sources: [`main.bicep`](../../infra/azure/staging/main.bicep), [`workloads.bicep`](../../infra/azure/staging/workloads.bicep), and [`azure-staging.yml`](../../.github/workflows/azure-staging.yml). Microsoft documents the selected 2025-01-01 shapes for [Container Apps](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-01-01/containerapps), [Container Apps jobs](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-01-01/jobs), and [managed environments](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-01-01/managedenvironments).
+Repository sources: [`main.bicep`](https://github.com/NathanN-275/Peso/blob/af79dbd6e0232ca67107377a92676f2e60981aaa/infra/azure/staging/main.bicep), [`workloads.bicep`](https://github.com/NathanN-275/Peso/blob/af79dbd6e0232ca67107377a92676f2e60981aaa/infra/azure/staging/workloads.bicep), and [`azure-staging.yml`](https://github.com/NathanN-275/Peso/blob/af79dbd6e0232ca67107377a92676f2e60981aaa/.github/workflows/azure-staging.yml). Microsoft documents the selected 2025-01-01 shapes for [Container Apps](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-01-01/containerapps), [Container Apps jobs](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-01-01/jobs), and [managed environments](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/2025-01-01/managedenvironments).
 
 | Declared resource | Name / scope | Material contract |
 | --- | --- | --- |

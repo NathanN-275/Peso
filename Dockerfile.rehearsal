@@ -1,0 +1,35 @@
+# Resolve this digest deliberately when updating Wolfi; CI also uses --pull.
+FROM cgr.dev/chainguard/wolfi-base@sha256:360896efb0753a5701c48f860e17130c205eae5a264797aa3e7ea126ee2923a7 AS base
+RUN apk add --no-cache \
+    openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 \
+    glibc-2.44=2.44-r34 glibc-2.44-locale-posix=2.44-r34 \
+    ld-linux-2.44=2.44-r34 libcrypt1-2.44=2.44-r34
+
+FROM base AS python-build
+RUN apk add --no-cache python-3.11 py3.11-pip
+WORKDIR /build
+COPY backend/requirements-rehearsal.txt ./requirements.txt
+RUN python3.11 -m venv /opt/venv \
+    && /opt/venv/bin/python -m pip install --no-cache-dir -r requirements.txt \
+    && /opt/venv/bin/python -m pip check \
+    && /opt/venv/bin/python -m pip uninstall --yes pip setuptools wheel
+
+FROM base AS rehearsal
+ENV PESO_RUNTIME_PROFILE=web-mvp \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH=/opt/venv/bin:/usr/bin:/bin \
+    HOME=/home/peso \
+    PORT=10000
+RUN apk add --no-cache python-3.11-base libexpat1=2.10.0-r0 py3-pip-wheel=26.2.2-r2 \
+    && rm -rf /usr/lib/python3.11/ensurepip /usr/share/python-wheels \
+    && addgroup -g 10001 peso \
+    && adduser -D -u 10001 -G peso -h /home/peso peso
+COPY --from=python-build /opt/venv /opt/venv
+WORKDIR /app
+COPY backend/app/__init__.py backend/app/staging_origin.py ./app/
+COPY backend/app/services/__init__.py backend/app/services/config.py backend/app/services/queue_readiness.py backend/app/services/security_logging.py backend/app/services/supabase_client.py ./app/services/
+USER 10001:10001
+EXPOSE 10000
+ENTRYPOINT []
+CMD ["python", "-m", "uvicorn", "app.staging_origin:create_staging_rehearsal", "--factory", "--host", "0.0.0.0", "--port", "10000", "--no-proxy-headers"]

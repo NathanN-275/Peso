@@ -49,6 +49,130 @@ from app.services.storage_service import (
 
 
 class StorageServiceTest(unittest.TestCase):
+  def test_directory_deletion_batches_and_propagates_partial_delete_failure(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'videos'
+    paths = [f'owner/{i}.mp4' for i in range(205)]
+    service.list_storage_prefix = MagicMock(return_value=paths)
+    remove = service.client.storage.from_.return_value.remove
+    remove.side_effect = [None, RuntimeError('delete unavailable')]
+    with self.assertRaisesRegex(RuntimeError, 'delete unavailable'):
+      service.delete_storage_prefix('owner/')
+    self.assertEqual([call.args[0] for call in remove.call_args_list], [paths[:100], paths[100:200]])
+
+  def test_directory_deletion_walks_nested_objects_without_listing_other_owners(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'profile-avatars'
+    bucket = service.client.storage.from_.return_value
+    folders = {
+      'owner': [{'name': 'nested', 'id': None}, {'name': 'avatar.jpg', 'id': 'one'}],
+      'owner/nested': [{'name': 'old.jpg', 'id': 'two'}],
+    }
+    bucket.list.side_effect = lambda folder, options: folders[folder]
+    bucket.remove.return_value = [{'name': 'owner/avatar.jpg'}, {'name': 'owner/nested/old.jpg'}]
+    service.delete_storage_prefix('owner/')
+    bucket.remove.assert_called_once_with(['owner/avatar.jpg', 'owner/nested/old.jpg'])
+    self.assertEqual([call.args[0] for call in bucket.list.call_args_list], ['owner', 'owner/nested'])
+
+  def test_directory_listing_failure_never_deletes_a_partial_inventory(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'videos'
+    bucket = service.client.storage.from_.return_value
+    bucket.list.side_effect = [
+      [{'name': 'clip.mp4', 'id': 'one'}, {'name': 'nested', 'id': None}],
+      RuntimeError('storage unavailable'),
+    ]
+    with self.assertRaisesRegex(RuntimeError, 'storage unavailable'):
+      service.delete_storage_prefix('owner/')
+    bucket.remove.assert_not_called()
+
+  def test_delete_storage_path_accepts_empty_and_clean_list_and_s3_deleted_responses(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'videos'
+    service._is_azure_path = lambda _path: False
+    remove = service.client.storage.from_.return_value.remove
+
+    for payload in (
+      None,
+      [],
+      [{'name': 'owner/clip.mp4', 'id': 'one'}],
+      {'error': None},
+      {'Errors': []},
+      {'Deleted': [{'Key': 'owner/clip.mp4'}]},
+    ):
+      with self.subTest(payload=payload):
+        remove.return_value = payload
+        service.delete_storage_path('owner/clip.mp4')
+
+  def test_delete_storage_path_raises_on_error_payloads_and_unexpected_types(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'videos'
+    service._is_azure_path = lambda _path: False
+    remove = service.client.storage.from_.return_value.remove
+
+    cases = (
+      ({'error': 'InternalError', 'message': 'boom'}, 'event=storage_delete_failed', 'failed for 1 of 1'),
+      ({'Errors': [{'Key': 'owner/clip.mp4', 'Code': 'AccessDenied'}]}, 'event=storage_delete_failed', 'failed for 1 of 1'),
+      ({'statusCode': '500', 'message': 'server error'}, 'event=storage_delete_failed', 'failed for 1 of 1'),
+      ([{'name': 'owner/clip.mp4', 'error': 'denied'}], 'event=storage_delete_failed', 'failed for 1 of 1'),
+      ([{'name': 'owner/clip.mp4', 'statusCode': 503}], 'event=storage_delete_failed', 'failed for 1 of 1'),
+      ({'data': [{'name': 'owner/clip.mp4', 'Code': 'InternalError'}]}, 'event=storage_delete_failed', 'failed for 1 of 1'),
+      ('unexpected-string', 'event=storage_delete_invalid_response', 'unexpected response'),
+      ({'unexpected': True}, 'event=storage_delete_invalid_response', 'unexpected response'),
+    )
+    for payload, log_event, error_text in cases:
+      with self.subTest(payload=payload):
+        remove.return_value = payload
+        with self.assertLogs('app.services.storage_service', level='WARNING') as logs:
+          with self.assertRaisesRegex(RuntimeError, error_text):
+            service.delete_storage_path('owner/clip.mp4')
+        self.assertTrue(any(log_event in line for line in logs.output))
+
+  def test_directory_deletion_stops_and_raises_on_partial_batch_error_payload(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'videos'
+    paths = [f'owner/{i}.mp4' for i in range(205)]
+    service.list_storage_prefix = MagicMock(return_value=paths)
+    remove = service.client.storage.from_.return_value.remove
+    remove.side_effect = [
+      [{'name': path} for path in paths[:100]],
+      {'Errors': [{'Key': paths[100], 'Code': 'InternalError'}, {'Key': paths[101], 'Code': 'AccessDenied'}]},
+    ]
+    with self.assertLogs('app.services.storage_service', level='WARNING') as logs:
+      with self.assertRaisesRegex(RuntimeError, 'failed for 2 of 100'):
+        service.delete_storage_prefix('owner/')
+    self.assertEqual([call.args[0] for call in remove.call_args_list], [paths[:100], paths[100:200]])
+    self.assertTrue(any('event=storage_delete_failed' in line and 'failed_count=2' in line for line in logs.output))
+
+  def test_delete_storage_path_propagates_sdk_exceptions(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'videos'
+    service._is_azure_path = lambda _path: False
+    service.client.storage.from_.return_value.remove.side_effect = RuntimeError('network down')
+    with self.assertRaisesRegex(RuntimeError, 'network down'):
+      service.delete_storage_path('owner/clip.mp4')
+
+  def test_export_listing_paginates_and_propagates_failure(self) -> None:
+    service = object.__new__(StorageService)
+    service.client = MagicMock()
+    service.bucket = 'videos'
+    listing = service.client.storage.from_.return_value.list
+    listing.side_effect = [[{'name': f'clip-{i:03}.mp4'} for i in range(100)], [{'name': 'clip-100.mp4'}]]
+    paths = service.list_storage_prefix('owner/exports/clip-')
+    self.assertEqual(len(paths), 101)
+    self.assertEqual(paths[-1], 'owner/exports/clip-100.mp4')
+    self.assertEqual(listing.call_args.args[1]['offset'], 100)
+    listing.side_effect = RuntimeError('unavailable')
+    with self.assertRaisesRegex(RuntimeError, 'unavailable'):
+      service.list_storage_prefix('owner/exports/clip-')
+
   def _service(self, object_info: dict[str, object]) -> StorageService:
     service = object.__new__(StorageService)
     service.get_object_info = MagicMock(return_value=object_info)

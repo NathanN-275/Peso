@@ -26,47 +26,6 @@
 
   enableRevealMotion();
 
-  function matchDemoCardHeight() {
-    const compactLayout = window.matchMedia('(max-width: 780px)');
-
-    document.querySelectorAll('[data-match-height]').forEach((layout) => {
-      const source = layout.querySelector('[data-height-source]');
-      const target = layout.querySelector('[data-height-target]');
-      const targetCopy = target?.querySelector('.demo-card__copy');
-      if (!source || !target || !targetCopy) return;
-
-      const update = () => {
-        if (compactLayout.matches) {
-          target.style.removeProperty('--matched-demo-height');
-          target.style.removeProperty('--matched-demo-width');
-          return;
-        }
-
-        const targetHeight = Math.ceil(source.getBoundingClientRect().height);
-        target.style.setProperty('--matched-demo-height', `${targetHeight}px`);
-
-        let targetWidth = Math.min(260, Math.max(160, targetHeight * 0.34));
-        for (let pass = 0; pass < 3; pass += 1) {
-          target.style.setProperty('--matched-demo-width', `${targetWidth}px`);
-          const copyHeight = Math.ceil(targetCopy.getBoundingClientRect().height);
-          targetWidth = Math.max(160, (targetHeight - copyHeight) * (360 / 874));
-        }
-        target.style.setProperty('--matched-demo-width', `${Math.round(targetWidth)}px`);
-      };
-
-      update();
-      compactLayout.addEventListener('change', update);
-      if ('ResizeObserver' in window) {
-        new ResizeObserver(update).observe(source);
-      } else {
-        window.addEventListener('resize', update);
-      }
-      document.fonts?.ready.then(update);
-    });
-  }
-
-  matchDemoCardHeight();
-
   const data = window.PESO_PROJECT_ACTIVITY;
   if (!data) return;
 
@@ -104,73 +63,25 @@
     link.href = data.repository.url;
   });
 
-  const weeklyProgress = document.getElementById('weekly-progress');
-  if (weeklyProgress) {
-    const weeks = data.activity.weeks.slice(-6);
-    const maximum = Math.max(1, ...weeks.map((week) => week.fileChanges));
-
-    weeks.forEach((week, index) => {
-      const item = document.createElement('article');
-      item.className = 'weekly-card';
-      if (index === weeks.length - 1) item.classList.add('weekly-card--current');
-
-      const heading = document.createElement('div');
-      heading.className = 'weekly-card__head';
-      const label = document.createElement('span');
-      label.textContent = index === weeks.length - 1 ? 'Current week' : 'Week of';
-      const date = document.createElement('strong');
-      date.textContent = shortDate.format(new Date(`${week.start}T00:00:00Z`));
-      heading.append(label, date);
-
-      const value = document.createElement('p');
-      value.className = 'weekly-card__value';
-      value.textContent = number.format(week.fileChanges);
-
-      const detail = document.createElement('p');
-      detail.className = 'weekly-card__detail';
-      detail.textContent = `${week.fileChanges === 1 ? 'file touch' : 'file touches'} · ${number.format(week.commits)} ${week.commits === 1 ? 'update' : 'updates'}`;
-
-      const track = document.createElement('div');
-      track.className = 'weekly-card__track';
-      const fill = document.createElement('span');
-      fill.style.width = `${Math.max(4, Math.round((week.fileChanges / maximum) * 100))}%`;
-      track.appendChild(fill);
-
-      item.append(heading, value, detail, track);
-      weeklyProgress.appendChild(item);
-    });
-  }
-
-  const timeline = document.getElementById('activity-timeline');
-  if (timeline) {
-    const weeks = data.activity.weeks.slice(-13);
-    const maximum = Math.max(1, ...weeks.map((week) => week.commits));
-
-    for (const week of weeks) {
-      const item = document.createElement('div');
-      item.className = 'timeline__week';
-      item.setAttribute('role', 'img');
-      item.setAttribute(
-        'aria-label',
-        `${week.commits} project updates and ${week.fileChanges} file touches in the week of ${week.start}`
-      );
-
-      const track = document.createElement('div');
-      track.className = 'timeline__track';
-
-      const fill = document.createElement('div');
-      fill.className = 'timeline__fill';
-      fill.style.height = `${Math.max(2, Math.round((week.commits / maximum) * 100))}%`;
-      track.appendChild(fill);
-
-      const label = document.createElement('span');
-      label.className = 'timeline__label';
-      label.textContent = shortDate.format(new Date(`${week.start}T00:00:00Z`));
-
-      item.append(track, label);
-      timeline.appendChild(item);
+  const calendar = document.getElementById('commit-calendar');
+  if (calendar && data.activity.daily) {
+    const end = new Date(data.window.endsAt);
+    const detail = document.getElementById('calendar-detail');
+    for (let i = data.window.days - 1; i >= 0; i--) {
+      const date = new Date(end.getTime() - i * 86400000);
+      const count = data.activity.daily[date.toISOString().slice(0, 10)] || 0;
+      const cell = document.createElement('span');
+      const label = `${shortDate.format(date)} · ${count} ${count === 1 ? 'commit' : 'commits'}`;
+      cell.setAttribute('role', 'img');
+      cell.setAttribute('aria-label', label);
+      cell.dataset.level = Math.min(4, Math.ceil(Math.log2(count + 1)));
+      cell.addEventListener('pointerenter', () => { detail.textContent = label; });
+      cell.addEventListener('click', () => { detail.textContent = label; });
+      calendar.appendChild(cell);
     }
   }
+  const issueGrid = document.querySelector('.journal .issue-grid');
+  if (issueGrid && data.issues.available) issueGrid.hidden = false;
 
   const focusBars = document.getElementById('focus-bars');
   if (focusBars) {

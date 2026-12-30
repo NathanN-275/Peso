@@ -27,6 +27,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   issues: read
   pages: write
@@ -40,6 +41,8 @@ jobs:
   build-and-deploy:
     name: Build and deploy project log
     runs-on: ubuntu-latest
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -64,10 +67,32 @@ jobs:
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Upload project site
+        id: site
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: docs/architecture
+
+      - name: Wait for this attempt’s Pages upload
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_ID: ${{ steps.site.outputs.artifact_id }}
+        run: |
+          test -n "$UPLOAD_ID"
+          for delay in 1 2 4 8 16 32; do
+            sleep "$delay"
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$PAGES_ARTIFACT" \
+              --jq '.artifacts[] | select(.expired == false) | .id')
+            if [ "$ids" = "$UPLOAD_ID" ]; then
+              exit 0
+            fi
+          done
+          echo "::error::Could not verify a unique Pages upload for this attempt."
+          exit 1
 
       - name: Deploy GitHub Pages
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}

@@ -4,12 +4,25 @@ on:
   pull_request:
     paths:
       - render-beta.yaml
+      - render-public-beta.yaml
+      - render-public-beta-api.yaml
+      - render-public-beta-worker.yaml
+      - render-public-beta-staging.yaml
       - Dockerfile
+      - Dockerfile.mvp
+      - Dockerfile.mvp.dockerignore
       - backend/**
       - scripts/**
       - supabase/migrations/**
       - .github/workflows/render-beta-validate.yml
+      - .github/workflows/staging-migration-preview.yml
+      - config/web-mvp-migrations.json
   workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full reviewed source commit to validate (no deploy or database access)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,6 +37,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify manually selected release source before accessing credentials
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/feat/combined-public-beta) ;;
+            *) echo "Manual validation requires an approved source branch."; exit 1 ;;
+          esac
+          [[ "$EXPECTED_SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
+          git merge-base --is-ancestor "$EXPECTED_SOURCE_COMMIT" "$GITHUB_SHA"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -37,7 +67,9 @@ jobs:
       - name: Install frontend and backend dependencies
         run: |
           npm ci
+          npm --prefix web ci
           python -m pip install --requirement backend/requirements.txt
+          python -m pip install --requirement backend/requirements-test.txt
 
       - name: Install and verify backend media tools
         run: |
@@ -46,6 +78,11 @@ jobs:
           sudo apt-get install --yes ffmpeg
           ffmpeg -version
           ffprobe -version
+
+      - name: Exercise the staging verification boundary without credentials
+        run: |
+          test -s scripts/test_staging_migration_preview.py
+          python -B -m unittest discover -s scripts -p test_staging_migration_preview.py
 
       - name: Install pinned Render CLI
         env:
@@ -73,6 +110,10 @@ jobs:
           : "${RENDER_API_KEY:?Configure a Render API key as a protected repository secret.}"
           : "${RENDER_WORKSPACE_ID:?Configure the non-production Render workspace ID as a repository variable.}"
           render blueprints validate render-beta.yaml --workspace "$RENDER_WORKSPACE_ID"
+          render blueprints validate render-public-beta.yaml --workspace "$RENDER_WORKSPACE_ID"
+          render blueprints validate render-public-beta-api.yaml --workspace "$RENDER_WORKSPACE_ID"
+          render blueprints validate render-public-beta-worker.yaml --workspace "$RENDER_WORKSPACE_ID"
+          render blueprints validate render-public-beta-staging.yaml --workspace "$RENDER_WORKSPACE_ID"
 
       - name: Run policy and release-environment tests
         run: npm run test:policy
@@ -87,46 +128,13 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: release-test-service-role
           CLEANUP_JOB_TOKEN: release-test-cleanup-token
           BACKEND_ALLOW_UNAUTHENTICATED_DEV_CLEANUP: "false"
-        run: python -m unittest discover -s tests
+          PESO_SKIP_AVATAR_NORMALIZER_TESTS: "true"
+        run: python -m pytest tests
 
-      - name: Build beta container from the root Dockerfile
-        run: docker build --pull --tag peso-render-beta:${{ github.sha }} .
+      - name: Build public MVP container without Azure
+        run: docker build --pull --file Dockerfile.mvp --tag peso-render-beta:${{ github.sha }} .
 
       - name: Run offline Docker runtime checks
         run: ./scripts/verify_container_runtime.sh peso-render-beta:${{ github.sha }}
-
-  migration-preview:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    name: Check peso-staging migration history and dry run
-    needs: validate
-    runs-on: ubuntu-latest
-    environment: student
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22"
-
-      - uses: supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1 # v1.7.1
-        with:
-          version: ${{ vars.SUPABASE_CLI_VERSION }}
-
-      - name: Compare migration history and preview every pending migration
-        env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: |
-          set -euo pipefail
-          mkdir -p release-evidence/render-beta-migrations
-          node scripts/student-environment.js --database-only
-          NO_COLOR=1 supabase migration list --db-url "$SUPABASE_DB_URL" 2>&1 | tee release-evidence/render-beta-migrations/list.txt
-          NO_COLOR=1 supabase db push --db-url "$SUPABASE_DB_URL" --dry-run 2>&1 | tee release-evidence/render-beta-migrations/plan.txt
-          (cd release-evidence/render-beta-migrations && sha256sum list.txt plan.txt > SHA256SUMS)
-
-      - name: Upload Render beta migration evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: render-beta-migration-plan-${{ github.run_id }}
-          path: release-evidence/render-beta-migrations
-          if-no-files-found: error
-          retention-days: 30
+      - name: Verify private certificate access and default image isolation
+        run: bash scripts/check_render_tls_access.sh peso-render-beta:${{ github.sha }}

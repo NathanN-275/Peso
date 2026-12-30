@@ -54,12 +54,13 @@ test('every project page keeps the required documentation navigation', async () 
   }
 });
 
-test('Overview flow cards use the simplified sequence', async () => {
+test('journal follows a lift through the four expandable architecture steps', async () => {
   const overview = await readFile(path.join(pagesRoot, 'index.html'), 'utf8');
-
-  assert.doesNotMatch(overview, /<h3>Marketing flow<\/h3>/);
-  assert.match(overview, /03 · WEB BETA[\s\S]*?<h3>Web App flow<\/h3>/);
-  assert.match(overview, /04 · PROCESSING[\s\S]*?<h3>Backend flow<\/h3>/);
+  const steps = [...overview.matchAll(/<details[^>]*><summary>([^<]+)<\/summary>.*?<a href="([^"]+)"/g)];
+  assert.deepEqual(steps.map(match => match.slice(1)), [
+    ['Record', 'mobile-flow.html'], ['Upload', 'web-app-flow.html'],
+    ['Analyze', 'backend-flow.html'], ['Review', 'architecture.html'],
+  ]);
 });
 
 test('architecture keeps the public-site node and Web App entry relationship', async () => {

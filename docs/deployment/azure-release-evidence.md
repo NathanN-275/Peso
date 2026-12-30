@@ -1,5 +1,7 @@
 # Azure Student release evidence
 
+> Historical only. The [Student deployment is retired](azure-student-retirement.md). Do not run these commands.
+
 Copy this checklist for each Student deployment and replace every `TBD`. A
 deployment is not accepted while any required item remains `TBD`.
 

@@ -5,13 +5,8 @@ from typing import Any
 from ..metrics_calculator import clamp, joint_angle
 from .base import BaseExerciseAnalyzer
 from .squat import _build_pose_frames
+from ..modular_lifts.catalog import LEGACY_PRESSES as PRESSING_EXERCISES
 
-
-PRESSING_EXERCISES = {
-  "bench press",
-  "incline bench press",
-  "overhead press",
-}
 
 MIN_PRESS_REP_AMPLITUDE = 0.035
 LOW_CONFIDENCE_THRESHOLD = 0.45

@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from fastapi.middleware.gzip import GZipMiddleware
+from app.routes.private_media import MediaAwareGZipMiddleware
 
 
 class ApiCompressionTest(unittest.TestCase):
@@ -23,13 +23,13 @@ class ApiCompressionTest(unittest.TestCase):
       from app.services.config import get_settings
 
       get_settings.cache_clear()
-      main = importlib.import_module("app.main")
+      main = importlib.import_module("app._product_api")
       main = importlib.reload(main)
 
     gzip_middleware = [
       middleware
       for middleware in main.app.user_middleware
-      if middleware.cls is GZipMiddleware
+      if middleware.cls is MediaAwareGZipMiddleware
     ]
 
     self.assertEqual(len(gzip_middleware), 1)

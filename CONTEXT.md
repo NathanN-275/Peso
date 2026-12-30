@@ -14,11 +14,23 @@ The current engineering blueprint: system boundaries, data flow, reliability, se
 
 The release gate for a defined scope. It records evidence, known limits, required checks, and exit criteria; it does not claim that out-of-scope capabilities are ready.
 
+**Gate 2: release security and offline runtime**
+
+The candidate-specific release gate for dependency/container security findings
+and offline runtime compatibility. Browser functionality and accessibility are
+accepted in Gates 11/12; historical diagnostics remain follow-up unless they
+show release security impact.
+
 ## Marketing Site
 
-The information-only Peso website at `/`, `/beta`, `/privacy`, and `/terms`.
-It explains the future US web beta without signup, uploads, analysis, email
-collection, or authenticated state. Publishing it does not launch the Web App.
+The public-facing Peso homepage and supporting `/beta`, `/privacy`, and
+`/terms` pages. It introduces the product and directs users into the Web App.
+
+## Public Web Beta
+
+The combined Marketing Site and authenticated Web App release, with open
+signup restricted by US IP admission and the supported side-view squat workflow.
+An information-only marketing deployment is a preparation state, not this release.
 
 ## Web App
 
@@ -40,6 +52,13 @@ It is an isolated test backend for the stable private Netlify `main` branch
 deploy and is never a synonym for production or a production cutover. Its
 permanent database is the isolated peso-staging Supabase project
 (`iseqgaewjpjcxrndibep`); production PesoDatabase is outside this boundary.
+
+## Staging Environment
+
+The private pre-production Peso environment for Nathan and authorized testers,
+with isolated staging accounts and data. It is separate from the historical
+Azure Student Environment and from production; sharing the staging database
+does not make the two compute environments interchangeable.
 
 ## Peso Account
 

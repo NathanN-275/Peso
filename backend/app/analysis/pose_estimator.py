@@ -6,6 +6,7 @@ import math
 import os
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -314,6 +315,28 @@ class MediaPipePoseBackend:
     pose.close()
 
 
+class FallbackModelsMissing(FileNotFoundError):
+  """Local pose checkpoints are unavailable in the offline runtime."""
+
+
+class FallbackBudgetExceeded(TimeoutError):
+  """The optional pose pass ran out of time before producing a full result."""
+
+
+def _offline_body(body: Any, mode: str) -> Any:
+  # Match the checkpoint layout of the pinned rtmlib package. Give Body
+  # local paths so a cold web worker never fetches models during a job.
+  from rtmlib.tools.file import _get_rtmhub_dir
+
+  root = Path(_get_rtmhub_dir()) / "checkpoints"
+  spec = body.MODE[mode]
+  paths = {key: root / Path(spec[key]).with_suffix(".onnx").name for key in ("pose", "det")}
+  if not all(path.is_file() for path in paths.values()):
+    raise FallbackModelsMissing("RTMPose checkpoints are unavailable on this worker.")
+  return partial(body, det=str(paths["det"]), pose=str(paths["pose"]),
+                 det_input_size=spec["det_input_size"], pose_input_size=spec["pose_input_size"])
+
+
 class RTMPoseBackend:
   landmark_model = "rtmpose_coco17_mapped_to_mediapipe_33"
 
@@ -326,9 +349,11 @@ class RTMPoseBackend:
         "Install rtmlib and enable POSE_FALLBACK_ENABLED=true to use it."
       ) from error
 
-    device = None if config.pose_fallback_device == "auto" else config.pose_fallback_device
+    # rtmlib 0.0.15 expects a string and defaults to CPU when omitted.
+    device = "cpu" if config.pose_fallback_device == "auto" else config.pose_fallback_device
+    offline = os.getenv("PESO_RUNTIME_PROFILE", "").strip().lower() == "web-mvp"
     self._tracker = PoseTracker(
-      Body,
+      _offline_body(Body, config.pose_fallback_mode) if offline else Body,
       mode=config.pose_fallback_mode,
       det_frequency=config.pose_fallback_det_frequency,
       backend="onnxruntime",
@@ -432,12 +457,15 @@ class PoseEstimator:
     self,
     target_fps: float | None = None,
     config: PoseEstimatorConfig | None = None,
+    *,
+    deadline: float | None = None,
   ) -> None:
     # Lower sampling keeps processing fast while preserving squat motion.
     env_config = config or pose_config_from_env()
     if target_fps is not None:
       env_config = replace(env_config, target_fps=target_fps)
     self.config = env_config
+    self.deadline = deadline
     self.target_fps = env_config.target_fps
     self.last_backend_timings_ms = {"decode": 0, "pose_inference": 0}
 
@@ -589,6 +617,10 @@ class PoseEstimator:
       "frames": frames,
     }
 
+  def _check_deadline(self) -> None:
+    if self.deadline is not None and time.monotonic() >= self.deadline:
+      raise FallbackBudgetExceeded("Pose fallback exhausted its time budget.")
+
   def _run_backend(
     self,
     *,
@@ -605,6 +637,7 @@ class PoseEstimator:
     sampled_frame_count = 0
     sampled_index = 0
     frame_index = 0
+    self._check_deadline()
     backend = _create_pose_backend(backend_name, self.config)
     sample_source_index_set = set(sample_source_indices) if sample_source_indices is not None else None
     decode_duration_seconds = 0.0
@@ -612,6 +645,7 @@ class PoseEstimator:
 
     try:
       while capture.isOpened():
+        self._check_deadline()
         should_sample = (
           frame_index in sample_source_index_set
           if sample_source_index_set is not None

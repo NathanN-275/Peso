@@ -12,9 +12,19 @@ const productionLikeBackendEnvironment = {
 
 const releaseChecks = [
   {
+    name: 'Installed dependency patch integrity',
+    command: process.execPath,
+    args: ['scripts/dependency-patches.js', 'verify'],
+  },
+  {
     name: 'Release configuration',
     command: process.execPath,
     args: ['scripts/release-env.js'],
+  },
+  {
+    name: 'Marketing dependency audit',
+    command: process.execPath,
+    args: ['scripts/npm-audit-web-ci.js'],
   },
   { name: 'App typecheck', command: 'npm', args: ['run', 'typecheck'] },
   { name: 'Policy tests', command: 'npm', args: ['run', 'test:policy'] },

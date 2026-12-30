@@ -84,13 +84,13 @@ function buildCommitActivity() {
 
   const weeks = new Map();
   const systems = new Map();
-  const activeDays = new Set();
+  const daily = new Map();
   let fileChanges = 0;
   let additions = 0;
   let deletions = 0;
 
   for (const commit of commits) {
-    activeDays.add(commit.date);
+    daily.set(commit.date, (daily.get(commit.date) ?? 0) + 1);
     const key = weekStart(commit.date);
     const week = weeks.get(key) ?? {
       start: key,
@@ -139,11 +139,12 @@ function buildCommitActivity() {
   return {
     summary: {
       commits: commits.length,
-      activeDays: activeDays.size,
+      activeDays: daily.size,
       fileChanges,
       additions,
       deletions,
     },
+    daily: Object.fromEntries(daily),
     weeks: [...weeks.values()].sort((a, b) => a.start.localeCompare(b.start)),
     systems: [...systems.values()].sort((a, b) => b.fileChanges - a.fileChanges),
   };

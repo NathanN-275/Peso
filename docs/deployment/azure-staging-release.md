@@ -1,5 +1,7 @@
 # Azure staging release and rollback
 
+> Historical only. The [Student deployment is retired](azure-student-retirement.md). Do not run these commands.
+
 > Superseded by ADR 0012 and `azure-student-setup.md`. This document is retained
 > for historical context only. Do not provision or deploy this West US 2 stack.
 

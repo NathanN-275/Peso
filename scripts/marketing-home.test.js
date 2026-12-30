@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const projectRoot = path.resolve(__dirname, '..');
-const homePagePath = path.join(projectRoot, 'web/src/pages/index.astro');
+const homePagePath = path.join(projectRoot, 'web/src/pages/index.html');
 const globalStylesPath = path.join(projectRoot, 'web/src/styles/global.css');
 const netlifyConfigPath = path.join(projectRoot, 'netlify.toml');
 const demoVideoPath = path.join(projectRoot, 'assets/demo/peso-pose-overlay.mp4');
@@ -16,11 +16,15 @@ test('marketing home defers the optimized demo video and preserves accessible co
   const globalStyles = await readFile(globalStylesPath, 'utf8');
   const demoVideoStats = await stat(demoVideoPath);
   const demoScript = await readFile(path.join(projectRoot, 'web/src/scripts/demo-video.js'), 'utf8');
-  assert.match(homePage, /src=\{demoScriptUrl\}/);
+  const renderer = await readFile(path.join(projectRoot, 'web/build.mjs'), 'utf8');
+  assert.match(homePage, /src="\{\{DEMO_SCRIPT_URL\}\}"/);
+  assert.match(renderer, /const demoScript = asset\('demo-video\.js', readInput\('web\/src\/scripts\/demo-video\.js'\)\)/);
+  assert.match(renderer, /DEMO_SCRIPT_URL: escapeHtml\(demoScript\)/);
 
-  assert.match(homePage, /src="\/demo\/peso-demo-thumbnail\.jpg"/);
-  assert.match(homePage, /peso-pose-overlay\.mp4\?url/);
-  assert.match(homePage, /data-src=\{demoVideoUrl\}/);
+  assert.match(homePage, /data-hero-src="{{DEMO_VIDEO_URL}}"/);
+  assert.match(renderer, /const video = asset\('peso-pose-overlay\.mp4', readInput\('assets\/demo\/peso-pose-overlay\.mp4'\)\)/);
+  assert.match(renderer, /DEMO_VIDEO_URL: escapeHtml\(video\)/);
+  assert.match(homePage, /data-src="\{\{DEMO_VIDEO_URL\}\}"/);
   assert.match(homePage, /poster="\/demo\/peso-pose-overlay\.jpg"/);
   assert.match(homePage, /\bcontrols\b/);
   assert.match(homePage, /\bloop\b/);
@@ -32,9 +36,9 @@ test('marketing home defers the optimized demo video and preserves accessible co
   assert.match(demoScript, /intersectionRatio >= 0\.25/);
   assert.match(demoScript, /prefers-reduced-motion: reduce/);
   assert.doesNotMatch(homePage, /peso-demo-video\.gif/);
-  assert.match(homePage, /class="product-outline"/);
+  assert.match(homePage, /class="hero-motion-toggle"/);
   assert.match(homePage, /class="demo-outline"/);
-  assert.match(globalStyles, /\.product-outline\s*\{[^}]*border:/s);
+  assert.match(globalStyles, /\.hero-footage\s*\{[^}]*object-fit: cover/s);
   assert.match(globalStyles, /\.demo-outline\s*\{[^}]*border:/s);
   assert.ok(
     demoVideoStats.size <= 600 * 1024,
@@ -65,28 +69,35 @@ test('Netlify redirects the retired GIF and caches marketing media', async () =>
   );
 });
 
-test('content sections use blue titles followed by white subheadings', async () => {
-  const homePage = await readFile(homePagePath, 'utf8');
-  const globalStyles = await readFile(globalStylesPath, 'utf8');
-
-  for (const title of ['See the evidence', 'How it works', 'Coaching connected to the lift', 'Coaching today', 'Saved Lifts']) {
-    assert.match(homePage, new RegExp(`<h2[^>]*class="section-title"[^>]*>${title}<\\/h2>`));
+test('both homepages offer a playable walkthrough with visual descriptions', async () => {
+  const home = await readFile(homePagePath, 'utf8');
+  const log = await readFile(projectLogPath, 'utf8');
+  for (const page of [home, log]) {
+    const player = page.match(/<video[^>]*poster="(?:assets\/peso-walkthrough-poster.jpg|{{WALKTHROUGH_POSTER_URL}})"[^>]*>[\s\S]*?<\/video>/)?.[0];
+    assert.ok(player);
+    for (const attribute of ['controls', 'preload="none"', 'playsinline', 'kind="descriptions"', 'peso-walkthrough.vtt']) {
+      assert.ok(player.includes(attribute), attribute);
+    }
+    assert.doesNotMatch(player, /autoplay/);
   }
-
-  assert.match(globalStyles, /\.section-title\s*\{[^}]*color:\s*var\(--blue\)/s);
-  assert.match(globalStyles, /\.section-subtitle\s*\{[^}]*color:\s*var\(--text\)/s);
+  for (const ext of ['mp4', 'vtt']) {
+    const file = 'peso-walkthrough.' + ext;
+    const source = await readFile(path.join(projectRoot, 'docs/architecture/assets', file));
+    const copy = await readFile(path.join(projectRoot, 'web/public', ext === 'mp4' ? 'walkthrough' : 'demo', file));
+    assert.ok(source.length > 0 && source.equals(copy));
+  }
 });
 
 test('marketing home leads with evidence-backed coaching without overstating the product', async () => {
   const homePage = await readFile(homePagePath, 'utf8');
-
-  assert.match(homePage, /<h1 id="hero-title">Improve each set<\/h1>/);
-  assert.match(homePage, /new and self-coached lifters/);
-  assert.match(homePage, /Observation<\/span><strong>Depth varied/);
-  assert.match(homePage, /Evidence<\/span><strong>Rep by rep/);
-  assert.match(homePage, /Next-set cue<\/span><strong>Match your deepest rep/);
-  assert.match(homePage, /If the footage is uncertain/);
-  assert.match(homePage, /limited detected rep-count context/);
+  assert.match(homePage, /Film a side-view squat/);
+  for (const title of ['Observation', 'Evidence', 'Next cue']) {
+    assert.ok(homePage.includes(`<summary>${title}</summary>`));
+  }
+  assert.match(homePage, /Depth varied across the set/);
+  assert.match(homePage, /Match your deepest reps/);
+  assert.match(homePage, /When footage is unclear/);
+  assert.match(homePage, /compare detected rep counts/);
   assert.doesNotMatch(homePage, /replace(?:s|d)? (?:a|your) coach/i);
   assert.doesNotMatch(homePage, /prevent(?:s|ing)? injur/i);
   assert.doesNotMatch(homePage, /guarantee(?:s|d)? (?:strength|results|progress)/i);
@@ -96,11 +107,11 @@ test('project log documents implemented coaching separately from planned persona
   const projectLog = await readFile(projectLogPath, 'utf8');
   const positioning = await readFile(coachingPositioningPath, 'utf8');
 
-  assert.match(projectLog, /<h1>Improve each <span class="hero-word">set\.<\/span><\/h1>/);
-  assert.match(projectLog, /Explainable cues, built from visible evidence/);
-  assert.match(projectLog, /coaching-build-card__status">Implemented/);
-  assert.match(projectLog, /coaching-build-card__status">Limited today/);
-  assert.match(projectLog, /Rules plus history before machine learning/);
+  assert.match(projectLog, /<h1[^>]*>Building Peso/);
+  assert.match(projectLog, /applies explicit rules/);
+  assert.match(projectLog, /rep-count context/);
+  assert.match(projectLog, /Broader personalization is still planned/);
+  assert.doesNotMatch(projectLog, /motion-showcase/);
   assert.match(projectLog, /0001-rules-plus-history-before-ml\.md/);
   assert.match(positioning, /Tracking is evidence for the coaching result/);
   assert.match(positioning, /Do not claim that Peso/);

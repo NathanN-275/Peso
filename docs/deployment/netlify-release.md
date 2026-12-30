@@ -8,7 +8,7 @@ credits in every deploy context.
 ## Public marketing release (current launch)
 
 The public marketing launch is information-only and does not clear public-beta
-blockers. `npm run web:build:marketing` cleans `dist`, builds Astro, removes
+blockers. `npm run web:build:marketing` cleans `dist`, builds marketing pages, removes
 all authentication output, generates forced temporary app/auth redirects, and
 verifies the final artifact. It needs no app/backend credentials. The dedicated `peso-marketing` project uses `web/netlify.toml` in every context.
 Set its package directory to `web` in Netlify UI, base to repository root,
@@ -18,9 +18,14 @@ variables, auth configuration, functions, forms, snippets, or app rewrites.
 The separate configuration preserves marketing cache/security headers and
 blocks browser connections and form submissions with CSP.
 
-The shared dispatcher selects `web:build:release` only for app project
-`230da8eb-f00e-45d4-ba54-95f2e26f21c4`, `CONTEXT=branch-deploy`, and `BRANCH=main`.
-All other selections fail closed to marketing, including previews from `main`.
+For the historical app, the shared dispatcher selects `web:build:release` only
+for project `230da8eb-f00e-45d4-ba54-95f2e26f21c4`, `CONTEXT=branch-deploy`, and
+`BRANCH=main`. Only that exact tuple receives the fixed staging database/API/
+challenge and render-beta scope. Main-branch previews and historical production
+remain marketing-only. A separately bound new combined project uses the public
+beta release validator in every context and preserves its provider-supplied
+endpoint/key settings. See [combined candidate binding](public-beta-candidate-binding.md).
+The shared TOML contains no project-wide staging environment overrides.
 The app project's ignore command skips production builds for this release;
 private branch/preview builds retain change filtering. Generated `_redirects`
 force temporary 302 redirects from `/app`, `/app/*`, `/auth`, and `/auth/*` to
@@ -51,6 +56,54 @@ baseline below is not a current launch baseline.
 
 The following app-specific configuration and acceptance applies to the beta,
 not the information-only marketing launch.
+
+The steps below describe the historical app branch setup. For the active combined
+public beta, follow [the combined candidate binding](public-beta-candidate-binding.md)
+and the 14-gate launch plan; do not assign render-beta or peso-staging to the new
+combined project. Keep build logs private on both historical projects and the
+new project. Project visibility alone does not establish log privacy.
+
+### Verify historical deploy privacy at cutover
+
+Use the authenticated Netlify deploy inventory and its deployed file lists, or
+exactly matching artifact manifests, to identify each retained app deploy and
+its actual asset paths. Include retained previews that must remain private.
+Keep the reviewed inventory outside Git. For each deploy, record its immutable
+`<deploy-id>--<project>.netlify.app` HTTPS origin, the protected routes to check
+and its exact known asset paths. Include `/` and `/app/` for app deploys and
+fingerprinted JavaScript and font files from that deploy. Provide plain
+root-relative paths without queries, fragments or encoded aliases. Example
+structure with illustrative IDs and paths.
+
+```json
+{
+  "deploys": [
+    {
+      "origin": "https://0123456789abcdef01234567--peso-webapp.netlify.app",
+      "routes": ["/", "/app/", "/app/login"],
+      "assets": ["/app/_expo/static/js/web/index-app123.js"]
+    }
+  ]
+}
+```
+
+Run the same reviewed inventory before public exposure (Gate 11) and immediately
+after exposure (Gate 14). The inventory contains only deploys intended to stay
+private in both runs.
+
+```sh
+umask 077
+python3 scripts/verify_netlify_deploy_privacy.py /path/to/reviewed-inventory.json > /path/to/privacy-receipt.json
+```
+
+Success requires a direct HTTP 401 for every URL. The verifier sends anonymous
+GET requests without redirects and stops at the first other status or transport
+error. An HTTP 404, redirect, or missing response leaves privacy unverified. The
+receipt contains requested URLs, statuses and planned count, without response
+bodies or headers. Use separate before-and-after receipts. On failure, keep or
+restore private visibility using the approved release rollback. Verify branch
+aliases, custom hosts, deploy-log settings and the public release independently.
+Only the listed deploy files and routes are covered by this receipt.
 
 ### One-time configuration
 
@@ -203,3 +256,14 @@ key, API binding, and challenge values. Never copy credentials from production
 PesoDatabase (`jfgiydtrskpqxyorvvbc`). The production branch's Netlify values
 and hosting remain unchanged. Do not activate the test website until the image
 security scan, migration preview, and Render beta runtime acceptance pass.
+
+
+## September 21 private publication checkpoint
+
+PR 46 automatically published marketing deploy `6ab17428436e50000838783f` at
+`d92dfea5334d338cf7af842f0d1b3672ca3d1cc9` privately. Do not trigger a duplicate
+production build. Current usage is 32.9/300 credits; remaining 267.1. Domains
+still belong to the private app project. Finish authenticated response/network
+checks, Cloudflare zone inventory and private domain/TLS cutover before requesting
+public confirmation. The [dated evidence](marketing-release-20260920.md) records
+project IDs, backend identity, probe results and the unchanged rollback baseline.
