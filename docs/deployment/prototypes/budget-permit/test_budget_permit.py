@@ -412,6 +412,58 @@ class BudgetPermitTest(unittest.TestCase):
                 self.assertFalse(admit(reopened, later))
                 self.assertEqual(reopened.evidence, costly)
 
+    def test_verified_storage_veto_still_remembers_cost_high_water(self):
+        first = NOW + MIN
+        later = first + MIN
+        costly = replace(measured_projection(4_500, first), storage_has_headroom=False)
+        lower = measured_projection(4_000, later)
+        for starting, owner_open in ((self.closed, True), (self.open, False)):
+            with self.subTest(owner_open=owner_open):
+                closed, code = transition(starting, costly, first, starting.generation, owner_open=owner_open)
+                self.assertEqual(code, "invalid_open" if owner_open else "stopped_invalid_evidence")
+                self.assertFalse(admit(closed, first))
+                self.assertEqual(closed.evidence, costly)
+                reopened, code = transition(closed, lower, later, closed.generation, owner_open=True)
+                self.assertEqual(code, "invalid_open")
+                self.assertFalse(admit(reopened, later))
+                self.assertEqual(reopened.evidence, costly)
+        # Low cost cannot permit intake when a verified storage check denies headroom.
+        no_storage = replace(measured(first), storage_has_headroom=False)
+        closed, code = self.renew(no_storage, now=first)
+        self.assertEqual(code, "stopped_invalid_evidence")
+        self.assertFalse(admit(closed, first))
+        self.assertEqual(closed.evidence, no_storage)
+
+    def test_malformed_storage_flag_and_mutable_evidence_shape_rejected(self):
+        class MutableBill(Bill):
+            pass
+
+        class MutableEvidence(Evidence):
+            pass
+
+        now = NOW + MIN
+        fresh = measured_projection(4_499, now)
+        mutable = list(fresh.bills)
+        for bad in (replace(fresh, storage_has_headroom=1),
+                    replace(fresh, storage_has_headroom=None),
+                    replace(fresh, bills=mutable),
+                    replace(fresh, bills=(MutableBill(**vars(fresh.bills[0])), *fresh.bills[1:])),
+                    MutableEvidence(**vars(fresh))):
+            with self.subTest(evidence=bad):
+                opened, code = transition(self.closed, bad, now, 0, owner_open=True)
+                self.assertEqual((opened, code), (self.closed, "invalid_open"))
+                stopped, code = self.renew(bad, now=now)
+                self.assertEqual(code, "stopped_invalid_evidence")
+                self.assertFalse(admit(stopped, now))
+                self.assertEqual(stopped.evidence, self.open.evidence)
+                self.assertEqual(stopped.seen_revisions, self.open.seen_revisions)
+        # Revalidation also rejects a malformed stored pointer even if a caller
+        # reconstructs the grant binding around that same pointer.
+        evidence = replace(self.open.evidence, bills=list(self.open.evidence.bills))
+        corrupted = replace(self.open, evidence=evidence)
+        from budget_permit import _grant_binding
+        self.assertFalse(admit(replace(corrupted, grant_binding=_grant_binding(corrupted)), NOW))
+
     def test_untrusted_cost_claim_does_not_poison_verified_high_water(self):
         first = NOW + MIN
         claimed = measured_projection(4_900, first)

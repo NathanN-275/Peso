@@ -68,7 +68,11 @@ UTC consumption period outside this mock. The fields are:
   `bound_verified` is the trusted attestation of that proof.
 - `Evidence.completed_at`, `run_sequence` and `run_verified` represent
   the trusted operational run, plus independent storage headroom and
-  `costs_disjoint` attestation. `Gate.reserve_cents`,
+  `costs_disjoint` attestation. A strictly boolean storage result is
+  required; a verified lack of headroom denies admission without discarding
+  the verified cost observation. The fixture uses frozen exact records and
+  a tuple of bills, rejecting a mutable list or substituted record shape.
+  `Gate.reserve_cents`,
   `reserve_verified` and `reserve_valid_until` model owner-reviewed,
   positive and separately measured reserve state.
 
@@ -83,9 +87,9 @@ Because a decrease in actual/upper spend might be legitimate re-rating
 but is not independently reconciled here, this prototype conservatively
 rejects same-month downward revisions; a separate reviewed reconciliation
 policy would be needed. Independently verified, unexpired source/run
-evidence advances trusted high-water even when the strict budget or reserve
-decision vetoes an initial open or renewal. Malformed, expired, unverified,
-replayed or regressed input does not replace that history. A newer high
+evidence advances trusted high-water even when the storage, strict budget
+or reserve decision vetoes an initial open or renewal. Malformed, expired,
+unverified, replayed or regressed input does not replace that history. A newer high
 projection cannot be forgotten merely because it closed intake.
 The revision history is in-memory for a fixture
 campaign only; durable authentication, retention and replay protection are

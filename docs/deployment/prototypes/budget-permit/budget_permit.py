@@ -103,12 +103,15 @@ def _verified_evidence(gate: Gate, evidence: Evidence, now: datetime) -> tuple[i
     start, end = boundaries(now)
     prior = gate.evidence
     previous = {bill.source: bill for bill in prior.bills} if prior else {}
+    if (type(evidence) is not Evidence or type(evidence.bills) is not tuple
+        or any(type(bill) is not Bill for bill in evidence.bills)):
+        raise ValueError("Evidence requires the immutable record shape")
     if (len(evidence.bills) != len(REQUIRED) or {bill.source for bill in evidence.bills} != REQUIRED
         or evidence.costs_disjoint is not True):
         raise ValueError("Incomplete, duplicated or overlapping all-in source coverage")
     completed = utc(evidence.completed_at)
     storage = utc(evidence.storage_at)
-    if (not start <= storage <= completed <= now or evidence.storage_has_headroom is not True
+    if (not start <= storage <= completed <= now or type(evidence.storage_has_headroom) is not bool
         or evidence.run_verified is not True or type(evidence.run_sequence) is not int
         or evidence.run_sequence <= 0):
         raise ValueError("Unusable operational observation")
@@ -163,7 +166,10 @@ def _verified_evidence(gate: Gate, evidence: Evidence, now: datetime) -> tuple[i
     return projected, deadline
 
 
-def _permit_deadline(gate: Gate, projected: int, evidence_deadline: datetime, now: datetime) -> datetime:
+def _permit_deadline(gate: Gate, evidence: Evidence, projected: int,
+                     evidence_deadline: datetime, now: datetime) -> datetime:
+    if evidence.storage_has_headroom is not True:
+        raise ValueError("Verified storage headroom is required")
     if (type(gate.reserve_cents) is not int or not 0 < gate.reserve_cents < CAP_CENTS
         or gate.reserve_verified is not True):
         raise ValueError("Positive measured reserve is missing")
@@ -178,7 +184,7 @@ def _permit_deadline(gate: Gate, projected: int, evidence_deadline: datetime, no
 
 
 def candidate(gate: Gate, evidence: Evidence, now: datetime) -> datetime:
-    return _permit_deadline(gate, *_verified_evidence(gate, evidence, now), now)
+    return _permit_deadline(gate, evidence, *_verified_evidence(gate, evidence, now), now)
 
 
 def transition(gate: Gate, evidence: Evidence, now: datetime, expected_generation: int,
@@ -214,11 +220,11 @@ def transition(gate: Gate, evidence: Evidence, now: datetime, expected_generatio
         if owner_open:
             return gate, "invalid_open"
         return stop(gate, now), "stopped_invalid_evidence"
-    # A verified costly observation remains trustworthy even when it vetoes a grant.
+    # Verified costs remain trustworthy even when budget or storage vetoes a grant.
     seen = gate.seen_revisions.union((bill.source, bill.revision) for bill in evidence.bills)
     observed = replace(gate, evidence=evidence, last_decision_at=now, seen_revisions=seen)
     try:
-        deadline = _permit_deadline(observed, projected, evidence_deadline, now)
+        deadline = _permit_deadline(observed, evidence, projected, evidence_deadline, now)
     except (ValueError, TypeError, AttributeError, OverflowError):
         if owner_open:
             return replace(observed, permit_until=None, stopped_at=now, grant_binding=None), "invalid_open"
