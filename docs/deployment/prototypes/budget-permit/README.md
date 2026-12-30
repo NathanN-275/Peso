@@ -82,7 +82,12 @@ revisions, rewritten evidence, stale generations and clock regression.
 Because a decrease in actual/upper spend might be legitimate re-rating
 but is not independently reconciled here, this prototype conservatively
 rejects same-month downward revisions; a separate reviewed reconciliation
-policy would be needed. The revision history is in-memory for a fixture
+policy would be needed. Independently verified, unexpired source/run
+evidence advances trusted high-water even when the strict budget or reserve
+decision vetoes an initial open or renewal. Malformed, expired, unverified,
+replayed or regressed input does not replace that history. A newer high
+projection cannot be forgotten merely because it closed intake.
+The revision history is in-memory for a fixture
 campaign only; durable authentication, retention and replay protection are
 not implemented.
 
@@ -104,7 +109,14 @@ still subject to normal ownership, object, expiry, byte and receipt fences.
 No broad completion ban, new media capability or deletion is implied.
 A current invalid renewal stops intake; an old-generation operation cannot
 change the current gate. Owner reopening requires independent post-close
-evidence, not a timestamp-only reread.
+evidence, not a timestamp-only reread. Admission revalidates the stored
+evidence's projection, reserve and derived deadline rather than trusting
+a longer scalar. The issued grant binds the exact accepted evidence,
+history, owner policy and generation; a changed reserve or owner policy
+cannot reuse it. A real policy update must transactionally invalidate the
+old grant and require the reviewed owner-close/reopen path. The Python
+binding is an in-memory safeguard, not cryptographic proof or a database
+integrity mechanism.
 
 ## Validation boundary
 

@@ -53,6 +53,7 @@ class Gate:
     evidence: Evidence | None = None  # Trusted evidence high-water, not an active grant.
     last_decision_at: datetime | None = None
     seen_revisions: frozenset[tuple[str, str]] = frozenset()
+    grant_binding: tuple[object, ...] | None = None
 
 
 def utc(moment: datetime) -> datetime:
@@ -67,16 +68,24 @@ def boundaries(now: datetime) -> tuple[datetime, datetime]:
     return start, end
 
 
+def _grant_binding(gate: Gate) -> tuple[object, ...]:
+    # A change to owner policy, evidence, generation or issued deadline invalidates the grant.
+    return (gate.generation, gate.permit_until, gate.last_decision_at, gate.evidence,
+            gate.reserve_cents, gate.reserve_verified, gate.reserve_valid_until, gate.campaign_end,
+            gate.seen_revisions)
+
+
 def admit(gate: Gate, now: datetime, *, db_reachable: bool = True) -> bool:
     """Conceptual decision while holding the capacity lock, before allocating."""
     try:
         now = utc(now)
-        return bool(db_reachable is True and gate.permit_until is not None
-                    and gate.evidence is not None and gate.reserve_verified is True
-                    and type(gate.reserve_cents) is int and 0 < gate.reserve_cents < CAP_CENTS
-                    and gate.last_decision_at is not None
-                    and utc(gate.last_decision_at) <= now
-                    < min(utc(gate.permit_until), utc(gate.campaign_end), utc(gate.reserve_valid_until)))
+        if (db_reachable is not True or gate.permit_until is None
+            or gate.evidence is None or gate.last_decision_at is None
+            or gate.grant_binding != _grant_binding(gate)
+            or not utc(gate.last_decision_at) <= now < utc(gate.permit_until)):
+            return False
+        # The stored scalar is never authority to extend expired or invalid evidence.
+        return utc(gate.permit_until) <= candidate(gate, gate.evidence, now)
     except (ValueError, TypeError, AttributeError, OverflowError):
         return False
 
@@ -86,10 +95,11 @@ def stop(gate: Gate, now: datetime) -> Gate:
     now = max(utc(now), gate.last_decision_at or utc(now))
     # Preserve trustworthy revisions and run high-water through stop/reopen.
     return replace(gate, generation=gate.generation + 1, permit_until=None,
-                   stopped_at=now, last_decision_at=now)
+                   stopped_at=now, last_decision_at=now, grant_binding=None)
 
 
-def candidate(gate: Gate, evidence: Evidence, now: datetime) -> datetime:
+def _verified_evidence(gate: Gate, evidence: Evidence, now: datetime) -> tuple[int, datetime]:
+    """Validate provenance and chronology before the independent admission decision."""
     start, end = boundaries(now)
     prior = gate.evidence
     previous = {bill.source: bill for bill in prior.bills} if prior else {}
@@ -107,11 +117,7 @@ def candidate(gate: Gate, evidence: Evidence, now: datetime) -> datetime:
                   or (evidence.run_sequence == prior.run_sequence and evidence != prior)
                   or (evidence.run_sequence > prior.run_sequence and completed <= utc(prior.completed_at))):
         raise ValueError("Regressed or rewritten operational run")
-    if (type(gate.reserve_cents) is not int or not 0 < gate.reserve_cents < CAP_CENTS
-        or gate.reserve_verified is not True):
-        raise ValueError("Positive measured reserve is missing")
-    deadlines = [storage + TTL, completed + TTL, now + TTL, end, utc(gate.campaign_end),
-                 utc(gate.reserve_valid_until)]
+    deadlines = [storage + TTL, completed + TTL, now + TTL, end]
     projected = 0
     for bill in evidence.bills:
         observed = utc(bill.observed_at)
@@ -151,14 +157,28 @@ def candidate(gate: Gate, evidence: Evidence, now: datetime) -> datetime:
                     raise ValueError("Regressed completeness or conservative cost ceiling")
         projected += upper  # Forecast already includes actual. Never add actual again.
         deadlines.extend((valid, safe_through))
+    deadline = min(deadlines)
+    if deadline <= now:
+        raise ValueError("Expired observation")
+    return projected, deadline
+
+
+def _permit_deadline(gate: Gate, projected: int, evidence_deadline: datetime, now: datetime) -> datetime:
+    if (type(gate.reserve_cents) is not int or not 0 < gate.reserve_cents < CAP_CENTS
+        or gate.reserve_verified is not True):
+        raise ValueError("Positive measured reserve is missing")
     if projected >= INTAKE_STOP_CENTS:
         raise ValueError("Projected monthly intake stop reached")
     if projected + gate.reserve_cents >= CAP_CENTS:
         raise ValueError("Insufficient all-in headroom")
-    deadline = min(deadlines)
+    deadline = min(evidence_deadline, utc(gate.campaign_end), utc(gate.reserve_valid_until))
     if deadline <= now:
-        raise ValueError("Expired observation or closed campaign")
+        raise ValueError("Expired reserve or closed campaign")
     return deadline
+
+
+def candidate(gate: Gate, evidence: Evidence, now: datetime) -> datetime:
+    return _permit_deadline(gate, *_verified_evidence(gate, evidence, now), now)
 
 
 def transition(gate: Gate, evidence: Evidence, now: datetime, expected_generation: int,
@@ -188,19 +208,27 @@ def transition(gate: Gate, evidence: Evidence, now: datetime, expected_generatio
                                                   *(b.observed_at for b in evidence.bills))
             ):
                 raise ValueError("Reopening requires evidence gathered after closure")
-        deadline = candidate(gate, evidence, now)
+        projected, evidence_deadline = _verified_evidence(gate, evidence, now)
     except (ValueError, TypeError, AttributeError, OverflowError):
+        # Malformed, expired or unverified evidence must not poison trusted history.
         if owner_open:
             return gate, "invalid_open"
         return stop(gate, now), "stopped_invalid_evidence"
+    # A verified costly observation remains trustworthy even when it vetoes a grant.
     seen = gate.seen_revisions.union((bill.source, bill.revision) for bill in evidence.bills)
-    if not owner_open and deadline <= gate.permit_until:
-        # A newly verified earlier expiry must shorten, never leave an older grant active.
-        return replace(gate, permit_until=deadline, evidence=evidence,
-                       last_decision_at=now, seen_revisions=seen), "no_extension"
-    return replace(gate, permit_until=deadline, evidence=evidence,
-                   last_decision_at=now, seen_revisions=seen,
-                   generation=gate.generation + int(owner_open)), "opened" if owner_open else "renewed"
+    observed = replace(gate, evidence=evidence, last_decision_at=now, seen_revisions=seen)
+    try:
+        deadline = _permit_deadline(observed, projected, evidence_deadline, now)
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        if owner_open:
+            return replace(observed, permit_until=None, stopped_at=now, grant_binding=None), "invalid_open"
+        return stop(observed, now), "stopped_invalid_evidence"
+
+    # A newly verified earlier expiry must shorten, never leave an older grant active.
+    outcome = ("opened" if owner_open else
+               "no_extension" if deadline <= gate.permit_until else "renewed")
+    granted = replace(observed, permit_until=deadline, generation=gate.generation + int(owner_open))
+    return replace(granted, grant_binding=_grant_binding(granted)), outcome
 
 
 def finish_previously_accepted(*, acceptance_exists: bool, db_reachable: bool = True) -> bool:

@@ -111,7 +111,9 @@ class BudgetPermitTest(unittest.TestCase):
                 self.assertEqual(code, "opened" if allowed else "invalid_open")
                 self.assertEqual(admit(opened, now), allowed)
                 if not allowed:
-                    self.assertEqual(opened, self.closed)
+                    self.assertIsNone(opened.permit_until)
+                    self.assertEqual(opened.generation, self.closed.generation)
+                    self.assertEqual(opened.evidence, evidence)
                 renewed, code = self.renew(evidence, now=now)
                 self.assertEqual(code, "renewed" if allowed else "stopped_invalid_evidence")
                 self.assertEqual(admit(renewed, now), allowed)
@@ -136,6 +138,11 @@ class BudgetPermitTest(unittest.TestCase):
                 renewed, code = self.renew(evidence, now=now, gate=active)
                 self.assertEqual(code, "renewed" if allowed else "stopped_invalid_evidence")
                 self.assertEqual(admit(renewed, now), allowed)
+                if not allowed:
+                    self.assertEqual(opened.evidence, evidence)
+                    self.assertEqual(renewed.evidence, evidence)
+                    self.assertIsNone(opened.permit_until)
+                    self.assertIsNone(renewed.permit_until)
 
     def test_malformed_costs_and_missing_reserve_cannot_open(self):
         fresh = measured()
@@ -387,6 +394,69 @@ class BudgetPermitTest(unittest.TestCase):
             self.assertFalse(admit(gate, NOW))
         self.assertEqual(transition(self.open, measured(), naive, 0),
                          (self.open, "stale_generation"))
+
+    def test_verified_cost_veto_retains_high_water_initial_and_renewal(self):
+        first = NOW + MIN
+        later = first + MIN
+        costly = measured_projection(4_500, first)
+        lower = measured_projection(4_000, later)
+        for starting, owner_open in ((self.closed, True), (self.open, False)):
+            with self.subTest(owner_open=owner_open):
+                closed, code = transition(starting, costly, first, starting.generation, owner_open=owner_open)
+                self.assertEqual(code, "invalid_open" if owner_open else "stopped_invalid_evidence")
+                self.assertFalse(admit(closed, first))
+                self.assertEqual(closed.evidence, costly)
+                self.assertTrue(all((b.source, b.revision) in closed.seen_revisions for b in costly.bills))
+                reopened, code = transition(closed, lower, later, closed.generation, owner_open=True)
+                self.assertEqual(code, "invalid_open")
+                self.assertFalse(admit(reopened, later))
+                self.assertEqual(reopened.evidence, costly)
+
+    def test_untrusted_cost_claim_does_not_poison_verified_high_water(self):
+        first = NOW + MIN
+        claimed = measured_projection(4_900, first)
+        malformed = replace(claimed, bills=(replace(claimed.bills[0], coverage_verified=False),
+                                            *claimed.bills[1:]))
+        stopped, code = self.renew(malformed, now=first)
+        self.assertEqual(code, "stopped_invalid_evidence")
+        self.assertEqual(stopped.evidence, self.open.evidence)
+        self.assertEqual(stopped.seen_revisions, self.open.seen_revisions)
+        later = first + MIN
+        reopened, code = transition(stopped, measured_projection(4_000, later), later,
+                                    stopped.generation, owner_open=True)
+        self.assertEqual(code, "opened")
+        self.assertTrue(admit(reopened, later))
+
+    def test_admission_rechecks_current_reserve_and_stored_evidence(self):
+        self.assertFalse(admit(replace(self.open, reserve_cents=2_000), NOW))
+        self.assertFalse(admit(replace(self.open, evidence=Evidence((), NOW, False)), NOW))
+        # Even a seemingly valid policy replacement cannot reuse an issued grant.
+        changed = replace(self.open, reserve_cents=201)
+        self.assertFalse(admit(changed, NOW))
+        now = NOW + MIN
+        self.assertEqual(transition(changed, measured(now), now, changed.generation)[1], "owner_open_required")
+        stopped = stop(changed, now)
+        reopened, code = transition(stopped, measured(now + MIN), now + MIN,
+                                    stopped.generation, owner_open=True)
+        self.assertEqual(code, "opened")
+        self.assertTrue(admit(reopened, now + MIN))
+        self.assertFalse(admit(replace(self.open, seen_revisions=frozenset()), NOW))
+        altered = measured(budget_cents=349)
+        self.assertFalse(admit(replace(self.open, evidence=altered), NOW))
+
+    def test_admission_rechecks_evidence_derived_deadline_not_scalar(self):
+        sample = measured()
+        sample = replace(sample, bills=(replace(sample.bills[0], bound_valid_until=NOW + 30 * MIN),
+                                        *sample.bills[1:]))
+        gate, code = transition(self.closed, sample, NOW, 0, owner_open=True)
+        self.assertEqual((code, gate.permit_until), ("opened", NOW + 30 * MIN))
+        corrupted = replace(gate, permit_until=NOW + TTL)
+        self.assertFalse(admit(corrupted, NOW + 31 * MIN))
+        end = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        now = end - MIN
+        gate, code = transition(closed_gate(now), measured(now), now, 0, owner_open=True)
+        self.assertEqual((code, gate.permit_until), ("opened", end))
+        self.assertFalse(admit(replace(gate, permit_until=end + TTL), end))
 
     def test_accepted_completion_is_not_tied_to_permit(self):
         stopped = stop(self.open, NOW + MIN)
