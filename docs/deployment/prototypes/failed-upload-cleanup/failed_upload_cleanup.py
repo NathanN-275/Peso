@@ -8,6 +8,7 @@ class Binding:
     owner_id: str
     video_id: str
     reservation_id: str
+    acceptance_generation: int  # Original committed generation, not the current gate.
     provider: str
     bucket: str
     source_path: str
@@ -65,6 +66,7 @@ def _id(value: object) -> bool:
 def _binding(value: Binding) -> bool:
     if (type(value) is not Binding
         or not all(_id(v) for v in (value.owner_id, value.video_id, value.reservation_id))
+        or type(value.acceptance_generation) is not int or value.acceptance_generation <= 0
         or type(value.provider) is not str or value.provider != "supabase"
         or type(value.bucket) is not str or value.bucket != "videos"
         or type(value.source_path) is not str):

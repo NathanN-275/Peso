@@ -55,8 +55,9 @@ reanalysis, saved/previously analyzed lifts, generated files, archives,
 other pending deletion scopes, or historical orphan repair.
 
 - The caller's independently authorized explicit abandonment and fresh
-  exact owner/video/reservation/source binding must be established. The
-  source is the exact current reserved object key in the `videos` bucket,
+  exact owner/video/reservation/source plus the original acceptance
+  generation must be established. The source is the exact current
+  reserved object key in the `videos` bucket,
   not a prefix or arbitrary path. Match both authoritative rows and the
   deduplicated video path snapshot, require uploaded / pending / unsaved /
   not discarded / verified reservation, active owner and **no accepted job
@@ -64,7 +65,12 @@ other pending deletion scopes, or historical orphan repair.
   unclear state or extra/unsafe path fails closed. Absence of a job alone
   does not prove eligibility. Ordinary expiry, locks, authorization,
   identity and existing security checks are part of the trusted current
-  check, not inferred from a client flag.
+  check, not inferred from a client flag. The bound positive acceptance
+  generation is immutable across both rows, the job/cleanup decision,
+  replay, every observation and completion proof. A later current gate
+  generation does not restamp or invalidate the original obligation.
+  Matching the newer gate alone cannot authorize abandonment. This model
+  does not manufacture generation evidence when real rows lack it.
 - Under a single conceptual transaction, compete with the initial
   `enqueue_video_analysis_job` acceptance. If analysis wins, no abandonment
   receipt or deletion is authorized by this seam; the original exact job
@@ -96,7 +102,13 @@ other pending deletion scopes, or historical orphan repair.
   verified exact source settlement does not mean full video/account
   erasure or authorize releasing charges. The modeled status continues
   to report the observed storage outcome separately; it never authorizes
-  charge release.
+  charge release. A positive receipt is a bounded historical proof, not
+  continuous object absence. A new contradictory observation after proof
+  is not a new-retry capability: hold the current readback (no verified
+  status from uncertain data) and require a separately reviewed
+  reconciliation decision. The authoritative current-check flag must not
+  be true for a disputed proof. The model has no automatic reopening or
+  provider dispatch path.
 
 ## Transaction/verification contract before real integration
 

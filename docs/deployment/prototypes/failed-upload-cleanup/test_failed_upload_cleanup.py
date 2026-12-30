@@ -13,7 +13,7 @@ OBS1 = "55555555-5555-4555-8555-555555555555"
 OBS2 = "66666666-6666-4666-8666-666666666666"
 PROOF = "77777777-7777-4777-8777-777777777777"
 SOURCE = f"{OWNER}/source/{RESERVATION}.mp4"
-KEY = Binding(OWNER, VIDEO, RESERVATION, "supabase", "videos", SOURCE)
+KEY = Binding(OWNER, VIDEO, RESERVATION, 1, "supabase", "videos", SOURCE)
 
 
 def fresh(**changes):
@@ -121,6 +121,7 @@ class CleanupContractTest(unittest.TestCase):
                           "charge_release_authorized": False})
         self.assertEqual(settle_exact_source(settled, KEY, current, checks_verified=True),
                          (settled, "existing_settlement"))
+        self.assertIsNone(read_cleanup_status(settled, KEY, checks_verified=False))
         self.assertEqual(record_storage_observation(settled, KEY, Observation(KEY, JOB, "failed"),
                                                     checks_verified=True), (settled, "denied"))
 
@@ -193,6 +194,42 @@ class CleanupContractTest(unittest.TestCase):
                                               checks_verified=True))
         self.assertIsNone(read_cleanup_status(replace(settled, discarded=False), KEY, checks_verified=True))
         self.assertIsNone(read_cleanup_status(replace(settled, accepted_jobs=(JOB,)), KEY, checks_verified=True))
+
+    def test_original_acceptance_generation_fences_every_receipt(self):
+        from failed_upload_cleanup import CompletionProof, Observation, accept_initial_analysis, record_storage_observation, settle_exact_source
+        initial = fresh(pending_write_records=0)
+        wrong = replace(KEY, acceptance_generation=2)
+        for candidate in (wrong, replace(KEY, acceptance_generation=0),
+                          replace(KEY, acceptance_generation=True), replace(KEY, acceptance_generation=1.0)):
+            self.assertEqual(acknowledge_abandonment(initial, candidate, checks_verified=True,
+                                                     abandonment_authorized=True), (initial, "denied"))
+            self.assertEqual(accept_initial_analysis(initial, candidate, JOB, checks_verified=True,
+                                                     capacity_available=True), (initial, "denied"))
+        mismatch = replace(initial, reservation=wrong)
+        self.assertEqual(acknowledge_abandonment(mismatch, KEY, checks_verified=True,
+                                                 abandonment_authorized=True), (mismatch, "denied"))
+        # Advancing some unrelated current gate does not restamp this original
+        # acceptance. The bound generation, not the newer generation, must match.
+        queued, _ = accept_initial_analysis(initial, KEY, JOB, checks_verified=True, capacity_available=True)
+        self.assertEqual(accept_initial_analysis(queued, wrong, JOB, checks_verified=True,
+                                                 capacity_available=True), (queued, "denied"))
+        self.assertEqual(accept_initial_analysis(queued, KEY, JOB, checks_verified=True,
+                                                 capacity_available=True), (queued, "existing_job"))
+        pending, _ = acknowledge_abandonment(initial, KEY, checks_verified=True,
+                                            abandonment_authorized=True)
+        self.assertEqual(acknowledge_abandonment(pending, wrong, checks_verified=True,
+                                                 abandonment_authorized=True), (pending, "denied"))
+        self.assertEqual(acknowledge_abandonment(pending, KEY, checks_verified=True,
+                                                 abandonment_authorized=True), (pending, "existing_receipt"))
+        self.assertIsNone(read_cleanup_status(pending, wrong, checks_verified=True))
+        self.assertEqual(record_storage_observation(pending, KEY, Observation(wrong, OBS1, "failed"),
+                                                    checks_verified=True), (pending, "denied"))
+        self.assertEqual(settle_exact_source(pending, KEY, CompletionProof(wrong, (), PROOF, True, True),
+                                             checks_verified=True), (pending, "denied"))
+        settled, code = settle_exact_source(pending, KEY, CompletionProof(KEY, (), PROOF, True, True),
+                                            checks_verified=True)
+        self.assertEqual(code, "source_verified")
+        self.assertIsNone(read_cleanup_status(settled, wrong, checks_verified=True))
 
 
 if __name__ == "__main__":
